@@ -65,7 +65,8 @@ object Alerts {
             .setFullScreenIntent(openAppIntent(ctx, action), false)
             .build()
         try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (e: SecurityException) { }
-        Siren.play(ctx)
+        // con la app abierta basta un toque corto; la vibración larga es para cuando el teléfono está guardado
+        if (MainActivity.foreground) Siren.tap(ctx) else Siren.play(ctx)
         MainActivity.emit("alert", org.json.JSONObject().put("kind", action).put("title", title).put("text", text))
     }
 

@@ -102,10 +102,12 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleAlertIntent(intent) }
 
     override fun onResume() {
-        Siren.stop(this)   // al abrir la app se calla la sirena
-        super.onResume(); current = WeakReference(this)
+        Siren.stop(this)   // al abrir la app se detiene la vibración
+        super.onResume(); current = WeakReference(this); foreground = true
         emit("resume", JSONObject().put("track", store.summary(Prefs.today())).put("perms", permissionState()))
     }
+
+    override fun onPause() { foreground = false; super.onPause() }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -129,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         if (!fresh) try {
             val c = (java.net.URL(u.toString()).openConnection() as java.net.HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 15_000
-                setRequestProperty("User-Agent", "BitacoraFlotilla/4.6 (Android; mx.ajm.bitacora)")
+                setRequestProperty("User-Agent", "BitacoraFlotilla/4.7 (Android; mx.ajm.bitacora)")
                 setRequestProperty("Referer", "https://github.com/Asbai666/bitacora-flotilla")
             }
             if (c.responseCode == 200) { val bytes = c.inputStream.use { it.readBytes() }; f.writeBytes(bytes) }
@@ -247,6 +249,38 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface fun setConfig(json: String) {
             prefs.applyConfig(JSONObject(json)); Alerts.schedule(this@MainActivity)
+        }
+
+        /**
+         * Respaldo del estado del día en archivos de la app (además del almacenamiento de la vista web).
+         * Guarda la versión actual y las 30 anteriores, para recuperar el día si la vista pierde sus datos.
+         */
+        @JavascriptInterface fun saveState(key: String, json: String) {
+            try {
+                val dir = java.io.File(filesDir, "estado").apply { mkdirs() }
+                val safe = key.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                val cur = java.io.File(dir, "$safe.json")
+                if (cur.exists() && cur.readText() == json) return
+                val hist = java.io.File(dir, "$safe-hist").apply { mkdirs() }
+                if (cur.exists()) cur.copyTo(java.io.File(hist, "${System.currentTimeMillis()}.json"), overwrite = true)
+                hist.listFiles()?.sortedByDescending { it.name }?.drop(30)?.forEach { it.delete() }
+                val tmp = java.io.File(dir, "$safe.tmp"); tmp.writeText(json); tmp.renameTo(cur)
+            } catch (e: Exception) { }
+        }
+
+        @JavascriptInterface fun loadState(key: String): String = try {
+            java.io.File(java.io.File(filesDir, "estado"), key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json").readText()
+        } catch (e: Exception) { "" }
+
+        /** Versiones anteriores guardadas (más reciente primero): [{t, json}] */
+        @JavascriptInterface fun stateHistory(key: String): String {
+            val a = org.json.JSONArray()
+            try {
+                java.io.File(java.io.File(filesDir, "estado"), key.replace(Regex("[^A-Za-z0-9_-]"), "_") + "-hist").listFiles()
+                    ?.sortedByDescending { it.name }?.take(30)
+                    ?.forEach { a.put(JSONObject().put("t", it.name.removeSuffix(".json").toLongOrNull() ?: 0).put("json", it.readText())) }
+            } catch (e: Exception) { }
+            return a.toString()
         }
 
         @JavascriptInterface fun setDay(json: String) {
@@ -529,6 +563,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private var current: WeakReference<MainActivity>? = null
+        @Volatile var foreground = false
 
         /** Envía un aviso a la interfaz si la app está abierta. */
         fun emit(type: String, data: JSONObject) {

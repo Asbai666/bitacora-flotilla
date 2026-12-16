@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_stop">Agregar parada</string>
+    <string name="sc_stop_long">Agregar parada aquí</string>
+    <string name="sc_end">Fin de día</string>
+    <string name="sc_end_long">Cerrar el día</string>
+    <string name="sc_start">Inicio de día</string>
+    <string name="sc_start_long">Iniciar el día</string>
+</resources>

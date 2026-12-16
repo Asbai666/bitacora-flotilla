@@ -13,6 +13,7 @@ const fmt = (n, d = 0) => (n || 0).toLocaleString("es-MX", { minimumFractionDigi
 const coordStr = (lat, lon) => (typeof lat === "number" && typeof lon === "number") ? lat.toFixed(6) + ", " + lon.toFixed(6) : "";
 const parseCoords = s => { const m = String(s || "").match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/); if (!m) return null; const lat = +m[1], lon = +m[2]; return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null; };
 const fechaLarga = iso => { if (!iso) return ""; const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" }); };
+const fechaCorta = iso => { if (!iso) return ""; const [y, m, d] = iso.split("-"); return d + "/" + m; };
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const has = v => v !== undefined && v !== null && String(v).trim() !== "";
 const isNum = v => num(v) !== null;
@@ -128,6 +129,8 @@ const ADJ = "AJUSTE DE ODÓMETRO · recorrido sin registro";
 
 function freshDay() { return { date: today(), stage: "idle", row: null, entry: { fTras: today() }, photos: {}, cargaSaved: false, tramoStart: 0, stopsDone: {}, done: [], gapOff: false }; }
 let day = load(DKEY, null);
+// si la vista perdió sus datos (o están dañados), se recupera el respaldo guardado en archivos del teléfono
+if ((!day || typeof day !== "object" || !day.stage) && A.loadState) { try { const b = JSON.parse(A.loadState(DKEY) || "null"); if (b && b.stage) { day = b; window.__restored = true; } } catch (e) {} }
 if (!day || (day.date !== today() && day.stage !== "running")) day = freshDay();
 day.stopsDone = day.stopsDone || {}; day.done = day.done || []; day.photos = day.photos || {};
 // desde la 2.1 la carga va aparte: los registros del recorrido no tocan las columnas A–E
@@ -136,12 +139,21 @@ day.entry = stripCarga(day.entry); day.done.forEach(d => { if (d.entry) d.entry 
 const RGKEY = "bitacora-gps-filas";
 const rowGps = load(RGKEY, {});
 const tramoKm = to => { try { return A.trackKm(day.date, day.tramoStart || 0, to || 0); } catch (e) { return null; } };
-const gpsDay = () => { try { const t = JSON.parse(A.track(day.date)); return t.points > 1 ? t.km : null; } catch (e) { return null; } };
+const gpsDay = () => { const t = trackInfo(); return t.points > 1 ? t.km : null; };
 const dayKmStart = () => num(day.kmStart) ?? (day.done[0] ? num(day.done[0].entry.kmIni) : num(day.entry.kmIni));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+let _stSig = "";
 const persist = () => {
   save(DKEY, day);
   A.setDay(JSON.stringify({ date: day.date, started: day.stage === "running" || day.stage === "closed", ended: day.stage === "closed", rest: day.stage === "rest" }));
+  // respaldo en archivo del teléfono (sobrevive si se borran los datos de la vista) con historial de cambios
+  if (A.saveState) try { A.saveState(DKEY, JSON.stringify(day)); } catch (e) {}
+  // estado del día en Google (servicio v10): en curso, cerrado o descanso, para recuperarlo en otro teléfono
+  const sig = [day.date, day.stage, day.row, day.kmEnd].join("|");
+  if (sig !== _stSig && cfg.registered && cfg.scriptUrl) {
+    _stSig = sig;
+    rawCall("state", { state: { date: day.date, stage: day.stage, row: day.row, kmStart: dayKmStart(), kmEnd: day.kmEnd ?? null } }).catch(() => {});
+  }
 };
 
 // ---------- domicilio ----------
@@ -195,6 +207,10 @@ function showAlert(kind, title, text) {
   else if (kind === "home") setTimeout(() => { const h = pendingStops().find(o => isHomeStop(o.s)); if (h && !flow) openFinish(h.s); else autoRegisterPending(); }, 300);
   else if (kind === "stop") setTimeout(() => autoRegisterPending(), 300);
   else if (kind === "departed") checkDeparture();
+  // accesos rápidos (ícono de la app o notificación del recorrido)
+  else if (kind === "addstop") setTimeout(() => { if (day.stage === "running" && !pastDay()) openStop(); else banner("alert", "Primero inicia el día", "Agregar parada se usa con el recorrido en curso.", null, "sc"); }, 300);
+  else if (kind === "finish") setTimeout(() => { if (day.stage === "running") openFinish(); else banner("alert", "No hay un día en curso", "", null, "sc"); }, 300);
+  else if (kind === "startday") setTimeout(() => { if (day.stage === "idle") openStart(); else showTab("hoy"); }, 300);
   else if (kind === "resume") banner("bad", "La grabación del recorrido se detuvo", "Toca Reanudar para seguir grabando.", [{ label: "Reanudar", cls: "primary", run: startTracking }], "a-resume");
 }
 
@@ -525,16 +541,130 @@ function asuntoOk(asu, err) {
   return false;
 }
 const sinAsunto = d => d && d.entry && !String(d.entry.asunto || "").trim() && !/^AJUSTE/i.test(d.entry.asunto || "");
-function asuntoField(sh, value) {
-  const l = el("label", "", "Asunto (obligatorio)"); const i = el("input"); i.id = "f_asunto"; i.required = true; i.placeholder = "Supervisión de OS, soporte en campo, junta…"; i.value = value || ""; bindInput(i); l.appendChild(i); sh.appendChild(l);
-  const recent = load(AKEY, []);
-  if (recent.length) {
-    const c = el("div", "chips");
-    recent.forEach(t => { const b = el("button", "chip asu" + (t === i.value ? " on" : ""), t); b.onclick = () => { i.value = t; i.dataset.edited = "1"; i.classList.add("auto"); c.querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === b)); }; c.appendChild(b); });
-    sh.appendChild(c);
-  }
+// ---------- asuntos de un toque ----------
+// Botones con tus asuntos más usados (de la hoja del mes y de lo último que escribiste). Si la parada es
+// en un lugar conocido, su asunto de siempre sale primero marcado con 📍.
+const ASUNTOS_BASE = ["Auditorías a cuadrilla", "Visita a cuadrilla en campo", "Supervisión de OS", "Comida", "Gasolinería", "Junta"];
+function topAsuntos(n) {
+  const c = {};
+  (sheet.rows || []).forEach(x => { const t = String(x.asunto || "").trim(); if (t && !/^(AJUSTE|DÍA DE DESCANSO|Regreso a domicilio|Arranque de operaciones)/i.test(t)) c[t] = (c[t] || 0) + 1; });
+  load(AKEY, []).forEach((t, i) => { c[t] = (c[t] || 0) + 3 - i * 0.3; });   // lo reciente pesa un poco más
+  const out = Object.keys(c).sort((a, b) => c[b] - c[a]);
+  ASUNTOS_BASE.forEach(t => { if (!out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t); });
+  return out.slice(0, n);
+}
+function asuntoChips(i, suggest, n) {
+  const c = el("div", "chips");
+  const list = topAsuntos(n || 8).filter(t => !suggest || t.toLowerCase() !== suggest.toLowerCase());
+  (suggest ? [suggest] : []).concat(list).forEach((t, k) => {
+    const b = el("button", "chip asu" + (t === i.value ? " on" : "") + (suggest && k === 0 ? " sug" : ""), (suggest && k === 0 ? "📍 " : "") + t);
+    b.type = "button";
+    b.onclick = () => { i.value = t; i.dataset.edited = "1"; i.classList.add("auto"); i.classList.remove("bad"); c.querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === b)); i.dispatchEvent(new Event("input")); };
+    c.appendChild(b);
+  });
+  return c;
+}
+function asuntoField(sh, value, suggest) {
+  const l = el("label", "", "Asunto (obligatorio)"); const i = el("input"); i.id = "f_asunto"; i.required = true; i.placeholder = "Toca un asunto o escríbelo"; i.value = value || ""; bindInput(i); l.appendChild(i); sh.appendChild(l);
+  sh.appendChild(asuntoChips(i, suggest));
   return i;
 }
+
+// ---------- lugares conocidos ----------
+// Cada vez que guardas una parada con asunto, la app recuerda ese sitio (radio de detección). También aprende
+// de lo que ya está en la hoja. En la siguiente parada ahí mismo propone el mismo nombre y asunto.
+const PKEY = "bitacora-lugares";
+const parseC = s => { const m = String(s || "").match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/); return m ? { lat: +m[1], lon: +m[2] } : null; };
+let _sheetPlaces = null, _sheetPlacesFor = null;
+function sheetPlaces() {
+  if (_sheetPlacesFor === sheet.rows) return _sheetPlaces;
+  const out = [];
+  (sheet.rows || []).forEach(x => {
+    const c = parseC(x.aC), t = String(x.asunto || "").trim();
+    if (!c || !t || isHomeText(x.a) || /^(AJUSTE|DÍA DE DESCANSO|Regreso a domicilio)/i.test(t)) return;
+    const p = out.find(q => metersBetween(q, c) <= (cfg.stopRadius || 150));
+    if (p) { p.n++; p.asuntos[t] = (p.asuntos[t] || 0) + 1; p.a = x.a || p.a; }
+    else out.push({ lat: c.lat, lon: c.lon, a: x.a, asuntos: { [t]: 1 }, n: 1 });
+  });
+  out.forEach(p => { p.asunto = Object.keys(p.asuntos).sort((a, b) => p.asuntos[b] - p.asuntos[a])[0]; });
+  _sheetPlaces = out; _sheetPlacesFor = sheet.rows; return out;
+}
+function knownPlace(c) {
+  if (!c) return null;
+  const r = cfg.stopRadius || 150, near = l => l.map(p => ({ p, d: metersBetween(p, c) })).filter(o => o.d <= r).sort((a, b) => a.d - b.d)[0];
+  const mine = near(load(PKEY, [])); if (mine) return mine.p;
+  const sp = near(sheetPlaces()); return sp ? sp.p : null;
+}
+function learnPlace(aC, a, asunto) {
+  const c = parseC(aC); asunto = String(asunto || "").trim();
+  if (!c || !asunto || isHomeText(a) || nearHome(c.lat, c.lon) || /^Regreso a domicilio$/i.test(asunto)) return;
+  const l = load(PKEY, []); const r = cfg.stopRadius || 150;
+  const p = l.find(q => metersBetween(q, c) <= r);
+  if (p) Object.assign(p, { a: a || p.a, asunto, n: (p.n || 1) + 1, t: Date.now() });
+  else l.push({ lat: c.lat, lon: c.lon, a, asunto, n: 1, t: Date.now() });
+  l.sort((x, y) => y.t - x.t); save(PKEY, l.slice(0, 300));
+}
+// ---------- varias filas de un solo envío ----------
+// Manda varias filas juntas (servicio v10: acción saveMany). Si el servicio es anterior o no hay señal,
+// las guarda una por una con el método de siempre (que usa la cola sin señal).
+async function saveRows(items) {
+  if (!items.length) return [];
+  if (items.length > 1 && !queue.length) {
+    const r = await rawCall("saveMany", { items: items.map(x => ({ row: x.row || null, entry: x.entry })) });
+    if (r.ok && Array.isArray(r.rows)) return r.rows;
+    if (!r.net && !/desconocida|unknown|saveMany|versi[oó]n anterior/i.test(r.error || "")) throw new Error(r.error);
+  }
+  const out = [];
+  for (const x of items) {
+    const r = await call("save", { row: x.row || null, entry: x.entry });
+    if (!r.ok) { const e = new Error(r.error); e.partial = out; throw e; }   // las que sí se guardaron van en e.partial
+    out.push(r.row);
+  }
+  return out;
+}
+
+// ---------- completar asuntos en una sola pantalla ----------
+// Lista de las filas sin asunto (de hoy o de todo el mes) con sus botones de asunto; se guardan todas de un envío.
+function openBatchAsuntos(scope) {
+  const rows = (sheet.rows || []).filter(x => (x.kmIni !== "" || x.kmFin !== "") && x.kmFin !== "" && !String(x.asunto || "").trim() && (scope !== "hoy" || x.fTras === day.date));
+  const extra = scope === "hoy" ? day.done.filter(d => sinAsunto(d) && isTmp(d.row)) : [];
+  if (!rows.length && !extra.length) { banner("ok", "No hay registros sin asunto", "", null, "batch"); return; }
+  openModal(sh => {
+    sh.append(el("h2", "", "Completar asuntos"), el("p", "hint", (rows.length + extra.length) + (rows.length + extra.length === 1 ? " registro" : " registros") + " sin asunto. Toca un asunto en cada uno (📍 = el que usas en ese lugar) y guarda todo junto."));
+    const inputs = [];
+    rows.forEach(x => {
+      const box = el("div", "batch");
+      const kp = knownPlace(parseC(x.aC));
+      box.append(el("div", "bh", "Fila " + x.r + " · " + fechaCorta(x.fTras) + " · " + (x.kmFin - x.kmIni) + " km"), el("div", "bt", (x.de || "—") + " → " + (x.a || "—")));
+      const i = el("input"); i.placeholder = "Asunto"; i.value = kp ? kp.asunto : ""; if (kp) i.classList.add("auto"); bindInput(i);
+      box.append(i, asuntoChips(i, kp ? kp.asunto : "", 5));
+      inputs.push({ x, i }); sh.appendChild(box);
+    });
+    if (extra.length) sh.appendChild(el("p", "hint", extra.length + " parada(s) aún no se suben a la hoja; complétalas desde su pin en el mapa cuando haya señal."));
+    const err = errBox(sh);
+    const ok = el("button", "primary big", "Guardar asuntos"), no = el("button", "ghost", "Después"); no.onclick = closeModal;
+    sh.append(ok, no);
+    ok.onclick = async () => {
+      const fill = inputs.filter(o => o.i.value.trim().length >= 3);
+      if (!fill.length) { inputs.forEach(o => o.i.classList.add("bad")); failMsg(err, "Escribe o toca al menos un asunto."); return; }
+      ok.disabled = true; ok.textContent = "Guardando " + fill.length + "…";
+      try {
+        await saveRows(fill.map(o => ({ row: o.x.r, entry: Object.assign(rowEntry(o.x), { asunto: o.i.value.trim() }) })));
+        fill.forEach(o => {
+          const t = o.i.value.trim(); rememberAsunto(t); learnPlace(o.x.aC, o.x.a, t); o.x.asunto = t;
+          const d = day.done.find(q => q.row === o.x.r && o.x.fTras === day.date); if (d) d.entry.asunto = t;
+        });
+        persist(); closeModal(); render(); loadSheet();
+        const left = inputs.length - fill.length;
+        banner("ok", fill.length + (fill.length === 1 ? " asunto guardado" : " asuntos guardados"), left ? "Faltan " + left + "." : "Ya no hay registros sin asunto" + (scope === "hoy" ? " hoy." : " este mes."), null, "batch");
+      } catch (e) { failMsg(err, e.message); ok.disabled = false; ok.textContent = "Reintentar"; }
+    };
+  }, "batch");
+}
+
+// nombre para el destino de una parada: el que usaste ahí antes, si no la dirección del GPS
+const placeName = (s, addr) => { const p = knownPlace({ lat: s.lat, lon: s.lon }); return p && p.a && !/^-?\d/.test(p.a) ? p.a : addr; };
+
 function placeBox(sh, prefix, title, val, coords) {
   const d = el("details", "place"); const sm = el("summary"); const v = el("b", "", val || "Ubicando…");
   sm.append(el("span", "chg", "cambiar"), el("span", "", title + ": "), v);
@@ -781,7 +911,9 @@ async function closeTramo(s, km, a, aC, asunto, slots, gpsTo) {
 function stopSheet(o) {
   openModal(sh => {
     sh.append(el("h2", "", o.title), el("p", "hint", o.hint));
-    const asu = asuntoField(sh, o.asunto || "");
+    const kp0 = knownPlace(parseC(o.aC));
+    const asu = asuntoField(sh, o.asunto || (kp0 ? kp0.asunto : ""), kp0 ? kp0.asunto : "");
+    if (!o.asunto && kp0) asu.classList.add("auto");
     const d = el("div"); d.id = "shot-" + o.slot; sh.appendChild(d);
     const ik = kmField(sh, "Km en esta parada", o.kmValue ?? "", !!o.kmEstimated);
     const cmp = el("div", "cmpbox"); sh.appendChild(cmp);
@@ -812,7 +944,7 @@ function stopSheet(o) {
       try {
         const asunto = asu.value.trim();
         const row = await o.save(km, $("f_a").value.trim(), $("f_aC").value.trim(), asunto);
-        rememberAsunto(asunto);
+        rememberAsunto(asunto); learnPlace($("f_aC") ? $("f_aC").value : o.aC, $("f_a") ? $("f_a").value.trim() : o.a, asunto);
         closeModal();
         banner("ok", "Parada guardada " + enFila(row), "Km " + fmt(km) + (asunto ? " · " + asunto : "") + ". El siguiente tramo arranca aquí.", null, "ok");
         if (fuel.checked) openCargaFor(row, km);
@@ -881,13 +1013,20 @@ async function autoRegisterPending(silent) {
   let last = null, homeStop = null;
   try {
     const n = pend.filter(o => !isHomeStop(o.s)).length; let k = 0;
+    const firstHome = pend.findIndex(o => isHomeStop(o.s));
+    const before = firstHome < 0 ? pend : pend.slice(0, firstHome);
+    if (before.length > 1) {   // varias paradas juntas: se calculan en cadena y se guardan en un solo envío
+      banner("alert", "Registrando " + before.length + " paradas en la hoja…", "Se guardan todas juntas; al terminar se abre la última para su asunto.", null, "regprog");
+      last = await registerBatch(before);
+      if (firstHome >= 0) homeStop = pend[firstHome];
+    } else
     for (const o of pend) {
       const s = o.s;
       if (isHomeStop(s)) { homeStop = o; break; }
       if (n > 1) banner("alert", "Registrando paradas en la hoja… " + (++k) + " de " + n, "Puedes seguir usando la app; al terminar se abre la última para su asunto.", null, "regprog");
       const ini = num(day.entry.kmIni), tk = A.trackKm(day.date, day.tramoStart || 0, s.start);
       const km = Math.round(ini + (tk || 0));
-      const row = await closeTramo(s, km, s.address || coordStr(s.lat, s.lon), coordStr(s.lat, s.lon), "", [], s.start);
+      const row = await closeTramo(s, km, placeName(s, s.address || coordStr(s.lat, s.lon)), coordStr(s.lat, s.lon), "", [], s.start);
       last = { s, i: o.i, row, km };
     }
   } catch (e) {
@@ -896,6 +1035,36 @@ async function autoRegisterPending(silent) {
   if (silent) return;
   if (homeStop && day.homeAsked !== homeStop.s.start && $("modal").hidden) { day.homeAsked = homeStop.s.start; persist(); showTab("hoy"); openFinish(homeStop.s); return; }
   if (last && $("modal").hidden) { showTab("hoy"); openConfirm(last.s, last.i, last.row, last.km); }
+}
+
+async function registerBatch(list) {
+  const date = day.date; let ini = num(day.entry.kmIni), from = day.tramoStart || 0, entry = Object.assign({}, day.entry);
+  const plan = [];
+  list.forEach((o, j) => {
+    const s = o.s, g = A.trackKm(date, from, s.start), km = Math.round(ini + (g || 0));
+    const a = placeName(s, s.address || coordStr(s.lat, s.lon)), aC = coordStr(s.lat, s.lon);
+    const e = Object.assign({}, entry, { kmFin: String(km), a, aC, asunto: "" });
+    plan.push({ o, s, g, km, a, aC, e, from, row: j === 0 ? day.row : null });
+    entry = { fTras: date, kmIni: String(km), de: a, deC: aC, asunto: "" }; ini = km; from = s.start;
+  });
+  let rows, fail = null;
+  try { rows = await saveRows(plan.map(p => ({ row: p.row, entry: p.e }))); }
+  catch (e) { rows = e.partial || []; fail = e; if (!rows.length) throw e; }
+  plan.length = rows.length; entry = rows.length < list.length ? Object.assign({}, entry, { kmIni: String(plan[plan.length - 1].km), de: plan[plan.length - 1].a, deC: plan[plan.length - 1].aC }) : entry;
+  plan.forEach((p, j) => {
+    const row = rows[j];
+    rowGps[date + "|" + row] = p.g;
+    day.done.push({ row, de: p.e.de, a: p.a, km: p.km - (num(p.e.kmIni) ?? p.km), gps: p.g, entry: p.e, prev: { start: p.from }, stop: p.s.start, photo: false });
+    day.stopsDone[p.s.start] = { row, km: p.km, confirmed: false };
+  });
+  save(RGKEY, rowGps);
+  delete day.photos.ini; A.clearPhoto("ini");
+  const lp = plan[plan.length - 1];
+  day.entry = entry; day.row = null; day.tramoStart = lp.s.start;
+  A.setConfig(JSON.stringify({ lastKm: lp.km }));
+  persist(); render(); loadSheet();
+  if (fail) throw fail;
+  return { s: lp.s, i: lp.o.i, row: rows[rows.length - 1], km: lp.km };
 }
 
 // Parada ya registrada (detectada sola o manual): asunto, foto y corrección del km
@@ -938,16 +1107,22 @@ async function updateStop(done, s, km, a, aC, asunto, kp) {
   st.km = km; st.confirmed = st.confirmed || slots.length > 0;
   const delta = oldFin !== null ? km - oldFin : 0;
   let prevFin = km, prevA = a, prevAC = aC, stuck = null;
+  const upd = [];   // se calculan todas las filas siguientes y se mandan juntas (un solo envío)
   for (let j = day.done.indexOf(done) + 1; j < day.done.length; j++) {
     const nx = day.done[j], fin = num(nx.entry.kmFin);
     const ne = Object.assign({}, nx.entry, { kmIni: String(prevFin), de: prevA, deC: prevAC });
     if (!nx.photo && delta && fin !== null) ne.kmFin = String(fin + delta);
     if (num(ne.kmFin) !== null && num(ne.kmFin) < prevFin) { stuck = nx.row; break; }   // km real con foto menor: se deja para revisar
-    const r2 = await call("save", { row: nx.row, entry: ne, photoSlots: [] });
-    if (!r2.ok) { stuck = nx.row; break; }
-    nx.entry = ne; nx.km = num(ne.kmFin) - prevFin;
-    const sd = nx.stop && day.stopsDone[nx.stop]; if (sd && num(ne.kmFin) !== null) sd.km = num(ne.kmFin);
+    upd.push({ nx, ne, from: prevFin });
     prevFin = num(ne.kmFin) ?? prevFin; prevA = ne.a; prevAC = ne.aC;
+  }
+  if (upd.length) {
+    try { await saveRows(upd.map(u => ({ row: u.nx.row, entry: u.ne }))); }
+    catch (e) { stuck = upd[0].nx.row; upd.length = 0; prevFin = km; prevA = a; prevAC = aC; }
+    upd.forEach(u => {
+      u.nx.entry = u.ne; u.nx.km = num(u.ne.kmFin) - u.from;
+      const sd = u.nx.stop && day.stopsDone[u.nx.stop]; if (sd && num(u.ne.kmFin) !== null) sd.km = num(u.ne.kmFin);
+    });
   }
   if (!stuck && day.stage === "running") {
     day.entry.kmIni = String(prevFin); day.entry.de = prevA; day.entry.deC = prevAC;
@@ -957,6 +1132,31 @@ async function updateStop(done, s, km, a, aC, asunto, kp) {
   persist(); render(); loadSheet();
   if (stuck) banner("alert", "Revisa el registro " + (isTmp(stuck) ? "pendiente" : "de la fila " + stuck), "Tiene un km con foto menor al nuevo km de esta parada. Corrígelo en Registros → Revisar bitácora.", null, "cascade");
   return done.row;
+}
+
+// ---------- km en cadena (registros) ----------
+// Filas siguientes que dependen del km final que cambió: la siguiente empieza con ese km, y así sucesivamente.
+function kmChain(x, oldFin) {
+  const rows = (sheet.rows || []).filter(y => y.r > x.r && (y.kmIni !== "" || y.kmFin !== "")).sort((a, b) => a.r - b.r);
+  const out = []; let prev = oldFin;
+  for (const y of rows) { if (num(y.kmIni) !== prev) break; out.push(y); prev = num(y.kmFin); if (prev === null) break; }
+  return out;
+}
+async function cascadeKm(chain, newFin, delta) {
+  let prev = newFin; const items = [];
+  for (const y of chain) {
+    const e = rowEntry(y); e.kmIni = String(prev);
+    if (delta && num(y.kmFin) !== null) e.kmFin = String(num(y.kmFin) + delta);
+    if (num(e.kmFin) !== null && num(e.kmFin) < prev) { banner("alert", "La cadena se detuvo en la fila " + y.r, "Su km final quedaría menor que el inicial. Revísala a mano.", null, "cascade"); break; }
+    items.push({ row: y.r, entry: e }); prev = num(e.kmFin) ?? prev;
+  }
+  try { await saveRows(items); banner("ok", "Km corregidos en cadena", items.length + (items.length === 1 ? " fila ajustada" : " filas ajustadas") + " (" + items.map(i => i.row).join(", ") + ").", null, "cascade"); }
+  catch (e) { banner("bad", "No se corrigió la cadena", e.message, null, "cascade"); }
+  // si la cadena llega al tramo abierto de hoy, también se mueve su km inicial
+  items.forEach(i => { if (day.row === i.row) { day.entry.kmIni = i.entry.kmIni; persist(); } });
+  const last = chain[chain.length - 1];
+  if (day.stage === "running" && day.row == null && last && num(day.entry.kmIni) === num(last.kmFin) && delta) { day.entry.kmIni = String(prev); persist(); }
+  loadSheet();
 }
 
 // ---------- 3. FIN DE DÍA ----------
@@ -976,6 +1176,7 @@ async function openFinish(homeStop) {
     const d = falta[0], t = trackInfo();
     const i = t.stops.findIndex(x => day.stopsDone[x.start] && day.stopsDone[x.start].row === d.row);
     banner("warn", falta.length === 1 ? "Falta el asunto de 1 parada" : "Faltan los asuntos de " + falta.length + " paradas", "Escríbelo para poder cerrar el día.", null, "asunto");
+    if (falta.length > 1 && falta.some(q => !isTmp(q.row))) { openBatchAsuntos("hoy"); return; }
     if (i >= 0) { const st = day.stopsDone[t.stops[i].start]; openConfirm(t.stops[i], i, st.row, st.km); return; }
     const x = (sheet.rows || []).find(r => r.r === d.row); if (x) { editRow(x); return; }
   }
@@ -1055,9 +1256,50 @@ async function finishDay(km, a, aC, asunto, homeStop, legacyHome, endT) {
   const k = await nat("exportTrack", day.date, true, String(odoTot));
   day.gpsKm = gpsDay(); day.kmEnd = km; day.endedAt = endT || Date.now(); day.stage = "closed"; day.kml = k; persist();
   banner("ok", "Día cerrado", day.done.length + (day.done.length === 1 ? " registro" : " registros") + (isTmp(row) ? " (algunos pendientes de subir)" : " (última fila " + row + ")") + " · " + fmt(odoTot) + " km por odómetro" + (day.gpsKm !== null ? " · " + fmt(day.gpsKm, 1) + " km por GPS" : "") + "." + (k.links && k.links.kml ? " Recorrido KML en Drive." : ""), null, "ok");
+  const summary = daySummary();
+  banner("ok", "Resumen del día listo", "Km, paradas y asuntos para mandarlo por WhatsApp.", [{ label: "Enviar por WhatsApp", cls: "primary", run: () => shareSummary(summary) }, { label: "Ahora no" }], "resumen");
   if (past) { day = freshDay(); persist(); banner("ok", "Se cerró el " + fechaLarga(closedDate), "Ya puedes iniciar el día de hoy.", null, "past"); }
   render(); loadSheet();
 }
+
+// ---------- resumen del día ----------
+function daySummary() {
+  const ini = dayKmStart(), fin = day.kmEnd ?? (day.done.length ? num(day.done[day.done.length - 1].entry.kmFin) : null);
+  const odo = ini !== null && fin !== null ? fin - ini : null, gps = gpsDay();
+  const stops = {}; (trackInfo().stops || []).forEach(s => { stops[s.start] = s; });
+  const ms = monthStats(), lit = ms.rend && odo !== null ? odo / ms.rend : null, precio = ms.lit > 0 ? ms.imp / ms.lit : null;
+  const L = ["*Bitácora Flotilla · " + fechaLarga(day.date) + "*", [cfg.name, cfg.plates].filter(Boolean).join(" · ")];
+  L.push("Km: " + (ini !== null ? fmt(ini) : "—") + " → " + (fin !== null ? fmt(fin) : "—") + (odo !== null ? " = *" + fmt(odo) + " km*" : "") + (gps !== null ? " (GPS " + fmt(gps, 1) + ")" : ""));
+  L.push("Registros: " + day.done.length);
+  day.done.forEach((d, i) => {
+    const s = d.stop && stops[d.stop];
+    L.push((i + 1) + ". " + (s ? hm(s.start) + " " : "") + (d.entry.asunto || "Sin asunto") + " — " + (d.a || d.entry.a || "—").replace(/^Domicilio particular.*/, "Domicilio") + " (" + fmt(d.km || 0) + " km)");
+  });
+  if (lit !== null) L.push("Litros estimados: " + fmt(lit, 1) + (precio ? " · Gasto estimado: $" + fmt(lit * precio, 0) : "") + " (rendimiento del mes " + fmt(ms.rend, 1) + " km/L)");
+  return L.join("\n");
+}
+function shareSummary(text) { A.openUrl("https://wa.me/?text=" + encodeURIComponent(text || daySummary())); }
+$("actShare").onclick = () => shareSummary();
+// estados anteriores del día (respaldo del teléfono): por si el día quedó atorado o con datos equivocados
+$("btnStateHist").onclick = () => {
+  let h = []; try { h = JSON.parse(A.stateHistory ? A.stateHistory(DKEY) : "[]"); } catch (e) {}
+  const label = { idle: "sin iniciar", running: "en curso", closed: "cerrado", rest: "descanso" };
+  openModal(sh => {
+    sh.append(el("h2", "", "Estados anteriores del día"), el("p", "hint", "El teléfono guarda las últimas 30 versiones del estado del día. Elegir una no cambia la hoja: solo regresa la app a ese momento (después revisa con Revisar bitácora)."));
+    const list = h.map(o => { try { return { t: o.t, d: JSON.parse(o.json) }; } catch (e) { return null; } }).filter(o => o && o.d && o.d.stage);
+    if (!list.length) sh.appendChild(el("p", "hint", "Todavía no hay versiones guardadas."));
+    list.forEach(o => {
+      const b = el("button", "rec"); const t = el("span", "t");
+      t.append(el("b", "", new Date(o.t).toLocaleString("es-MX", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) + " · " + (label[o.d.stage] || o.d.stage)),
+        el("span", "", fechaCorta(o.d.date) + " · " + (o.d.done || []).length + " registros" + (o.d.row ? " · tramo abierto en fila " + o.d.row : "")));
+      b.appendChild(t);
+      b.onclick = () => { day = o.d; day.stopsDone = day.stopsDone || {}; day.done = day.done || []; day.photos = day.photos || {}; persist(); closeModal(); render(); loadSheet(); banner("ok", "Se recuperó el estado de las " + hm(o.t), "Día " + (label[day.stage] || day.stage) + ".", null, "hist"); };
+      sh.appendChild(b);
+    });
+    const no = el("button", "ghost", "Cerrar"); no.onclick = closeModal; sh.appendChild(no);
+  }, "hist");
+};
+$("btnReport").onclick = () => openReport();
 
 // ---------- reabrir el día ----------
 // Si el día se cerró (o se marcó como descanso) por error, se puede reabrir el mismo día.
@@ -1250,6 +1492,7 @@ function renderActions() {
   $("actEndS").textContent = past ? "Cierra primero el " + fechaLarga(day.date) : homePend ? "Llegaste al domicilio: cierra el día" : run ? "Foto del odómetro al llegar" : stg === "closed" ? "Cerrado" + (day.endedAt ? " a las " + hm(day.endedAt) : "") + (day.kmEnd != null ? " · km " + fmt(day.kmEnd) : "") : "Disponible al iniciar el día";
   $("actStart").classList.toggle("next", stg === "idle");
   $("actReopen").hidden = !canReopen();
+  $("actShare").hidden = stg !== "closed";
   $("actReopen").textContent = stg === "rest" ? "↺ Quitar el día de descanso (si fue por error)" : "↺ Reabrir el día (si se cerró por error)";
   $("actStop").classList.toggle("next", run && !homePend);
   $("actEnd").classList.toggle("next", homePend);
@@ -1420,6 +1663,7 @@ async function loadSheet() {
   $("who").textContent = [h.mes, h.usuario].filter(Boolean).join(" · ") || cfg.name;
   syncDayFromSheet();
   renderList(); renderToday(); renderExport();
+  remindFactura();
 }
 
 // ---------- la hoja manda ----------
@@ -1430,6 +1674,7 @@ function syncDayFromSheet() {
   if (queue.length || registering || flow) return;
   const rows = (sheet.rows || []).filter(x => x.fTras === day.date);
   if (!rows.length) return;
+  const st = sheet.state && sheet.state.date === day.date ? sheet.state : null;   // estado guardado en Google (v10)
   if (day.stage === "idle") {
     const rest = rows.find(x => /DESCANSO/i.test(x.asunto));
     if (rest) { day.stage = "rest"; day.row = rest.r; persist(); render(); return; }
@@ -1439,7 +1684,7 @@ function syncDayFromSheet() {
     day.done = trips.filter(x => x.kmFin !== "").map(x => ({ row: x.r, de: x.de, a: x.a, km: x.kmFin - x.kmIni, gps: rowGps[x.fTras + "|" + x.r] ?? null, photo: true, entry: rowEntry(x) }));
     day.kmStart = num(trips[0].kmIni); day.startedAt = Date.now(); day.tramoStart = Date.now();
     if (last.kmFin === "") { day.stage = "running"; day.row = last.r; day.entry = { fTras: day.date, kmIni: String(last.kmIni), de: last.de, deC: last.deC, asunto: last.asunto }; }
-    else if (isHomeText(last.a) || /regreso a domicilio/i.test(last.asunto)) { day.stage = "closed"; day.kmEnd = last.kmFin; day.endedAt = Date.now(); }
+    else if ((isHomeText(last.a) || /regreso a domicilio/i.test(last.asunto) || (st && st.stage === "closed")) && !(st && st.stage === "running")) { day.stage = "closed"; day.kmEnd = last.kmFin; day.endedAt = Date.now(); }
     else { day.stage = "running"; day.row = null; day.entry = { fTras: day.date, kmIni: String(last.kmFin), de: last.a, deC: last.aC, asunto: "" }; }
     persist(); render();
     banner("alert", "Se retomó el día desde la hoja", day.stage === "running" ? "Ya había " + trips.length + (trips.length === 1 ? " registro" : " registros") + " de hoy. Sigue desde el km " + fmt(num(day.entry.kmIni)) + "." : "El día ya estaba cerrado en la hoja.",
@@ -1466,6 +1711,66 @@ function syncDayFromSheet() {
 // ---------- revisar bitácora ----------
 // Busca lo que descuadra el cálculo y ofrece la corrección; nada se cambia sin tocar el botón.
 const rowFull = x => Object.assign(rowEntry(x), { fCarga: x.fCarga || "", importe: x.importe === "" ? "" : String(x.importe), litros: x.litros === "" ? "" : String(x.litros), ticket: x.ticket || "", factura: x.factura || "" });
+// carga con importe, sin No. de factura y con más de 3 días
+const FACT_DIAS = 3;
+const facturaPendiente = x => x.importe !== "" && +x.importe > 0 && x.fCarga && !String(x.factura || "").trim().replace(/^0$/, "") && Date.now() - new Date(x.fCarga + "T12:00").getTime() > FACT_DIAS * 864e5;
+function remindFactura() {
+  const n = (sheet.rows || []).filter(facturaPendiente).length, k = "bitacora-fact-aviso";
+  if (!n || load(k, "") === today()) return;
+  save(k, today());
+  banner("alert", n === 1 ? "1 carga sin No. de factura" : n + " cargas sin No. de factura", "Tienen más de " + FACT_DIAS + " días. Pide la factura en la gasolinera y anótala.", [{ label: "Ver cargas", cls: "primary", run: () => { showTab("reg"); onlyMissing = false; renderList(); setTimeout(() => { const a = $("audit"); if (a) a.scrollIntoView({ behavior: "smooth" }); }, 200); } }, { label: "Después" }], "factura");
+}
+
+// ---------- reporte del mes ----------
+// Km por día, rendimiento real de cada carga (km recorridos desde la carga anterior entre litros) y días sin registro.
+function monthReport() {
+  const rows = (sheet.rows || []).slice().sort((a, b) => a.r - b.r);
+  const days = {};
+  rows.forEach(x => { if (!x.fTras) return; const d = days[x.fTras] || (days[x.fTras] = { km: 0, n: 0, rest: false }); if (/DESCANSO/i.test(x.asunto)) d.rest = true; else if (x.kmIni !== "" && x.kmFin !== "" && x.kmFin >= x.kmIni) { d.km += x.kmFin - x.kmIni; d.n++; } });
+  const cargas = []; let kmSince = 0, prevCarga = null;
+  rows.forEach(x => {
+    const isC = x.importe !== "" && +x.litros > 0;
+    if (isC) { cargas.push({ x, km: prevCarga ? kmSince : null, rend: prevCarga && +x.litros ? kmSince / +x.litros : null }); kmSince = 0; prevCarga = x; }
+    if (x.kmIni !== "" && x.kmFin !== "" && x.kmFin >= x.kmIni) kmSince += x.kmFin - x.kmIni;
+  });
+  const mes = (rows.find(x => x.fTras) || {}).fTras || today();
+  const [y, m] = mes.split("-").map(Number), last = mes.slice(0, 7) === today().slice(0, 7) ? new Date().getDate() : new Date(y, m, 0).getDate();
+  const sin = [];
+  for (let d = 1; d <= last; d++) {
+    const iso = y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    const work = !!((cfg.workDays >> new Date(y, m - 1, d).getDay()) & 1);
+    if (!days[iso] && (work || !cfg.workDays)) sin.push(iso);
+  }
+  return { days, cargas, sin, stats: monthStats() };
+}
+function openReport() {
+  const R = monthReport();
+  openModal(sh => {
+    sh.append(el("h2", "", "Reporte del mes"), el("p", "hint", fmt(R.stats.km) + " km · " + fmt(R.stats.lit, 2) + " L · $" + fmt(R.stats.imp, 2) + (R.stats.rend ? " · " + fmt(R.stats.rend, 1) + " km/L promedio" : "")));
+    sh.appendChild(el("h3", "", "Km por día"));
+    const t = el("div", "rtable");
+    Object.keys(R.days).sort().forEach(d => { const o = R.days[d]; t.appendChild(el("div", "rr", fechaCorta(d) + "  " + (o.rest ? "Descanso" : fmt(o.km) + " km · " + o.n + (o.n === 1 ? " registro" : " registros")))); });
+    sh.appendChild(t);
+    sh.appendChild(el("h3", "", "Rendimiento por carga"));
+    const c = el("div", "rtable");
+    if (!R.cargas.length) c.appendChild(el("div", "rr", "Sin cargas este mes."));
+    R.cargas.forEach(o => c.appendChild(el("div", "rr" + (o.rend !== null && (o.rend < 6 || o.rend > 25) ? " bad" : ""), fechaCorta(o.x.fCarga || o.x.fTras) + "  " + fmt(+o.x.litros, 2) + " L · $" + fmt(+o.x.importe, 2) + (o.rend !== null ? " · " + fmt(o.km) + " km → " + fmt(o.rend, 1) + " km/L" : " · primera del mes"))));
+    sh.appendChild(c);
+    sh.appendChild(el("h3", "", "Días sin registro"));
+    sh.appendChild(el("p", R.sin.length ? "hint bad" : "hint", R.sin.length ? R.sin.map(fechaCorta).join(", ") + ". Si fueron descanso, márcalos; si hubo recorrido, captúralo." : "Todos los días laborales tienen registro."));
+    const share = el("button", "primary", "Enviar por WhatsApp"), no = el("button", "ghost", "Cerrar"); no.onclick = closeModal;
+    share.onclick = () => {
+      const L = ["*Reporte de bitácora · " + (sheet.header && sheet.header.mes || "") + "*", [cfg.name, cfg.plates].filter(Boolean).join(" · "),
+        "Km: " + fmt(R.stats.km) + " · Litros: " + fmt(R.stats.lit, 2) + " · Importe: $" + fmt(R.stats.imp, 2) + (R.stats.rend ? " · " + fmt(R.stats.rend, 1) + " km/L" : ""), "", "_Km por día_"];
+      Object.keys(R.days).sort().forEach(d => L.push(fechaCorta(d) + ": " + (R.days[d].rest ? "descanso" : fmt(R.days[d].km) + " km")));
+      if (R.cargas.length) { L.push("", "_Cargas_"); R.cargas.forEach(o => L.push(fechaCorta(o.x.fCarga || o.x.fTras) + ": " + fmt(+o.x.litros, 2) + " L $" + fmt(+o.x.importe, 2) + (o.rend !== null ? " → " + fmt(o.rend, 1) + " km/L" : ""))); }
+      if (R.sin.length) L.push("", "Días sin registro: " + R.sin.map(fechaCorta).join(", "));
+      shareSummary(L.join("\n"));
+    };
+    const r = el("div", "actions"); r.append(share, no); sh.appendChild(r);
+  }, "report");
+}
+
 function audit(rows) {
   const out = []; let prev = null;   // prev: último registro con km final (uno abierto no corta la cadena)
   rows.forEach((x, i) => {
@@ -1495,6 +1800,8 @@ function audit(rows) {
     }
     if (isHomeText(x.de) && isHomeText(x.a) && prev && isHomeText(prev.a) && prev.fTras === x.fTras && !/DESCANSO/i.test(x.asunto))
       out.push({ x, kind: "warn", title: "Cierre repetido", text: "Va del domicilio al domicilio después de haber llegado.", fixes: [{ label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }] });
+    if (facturaPendiente(x))
+      out.push({ x, kind: "warn", title: "Carga sin No. de factura", text: "Carga del " + fechaCorta(x.fCarga) + " por $" + fmt(+x.importe || 0, 2) + " (" + Math.floor((Date.now() - new Date(x.fCarga + "T12:00").getTime()) / 864e5) + " días). Pide la factura y anótala.", fixes: [{ label: "Anotar factura", run: () => editRow(x) }] });
     if ((x.kmIni !== "" || x.kmFin !== "") && !current && !String(x.asunto || "").trim())
       out.push({ x, kind: "warn", title: "Sin asunto", text: (x.de || "—") + " → " + (x.a || "—") + ". Cada parada debe llevar su asunto.", fixes: [{ label: "Escribir asunto", run: () => editRow(x) }] });
     if (x.kmFin !== "") prev = x;
@@ -1623,6 +1930,8 @@ function renderList() {
     const bar = el("div", "missbar" + (nMiss ? " has" : ""));
     bar.appendChild(el("span", "", nMiss ? nMiss + (nMiss === 1 ? " registro incompleto" : " registros incompletos") + " · toca uno para completarlo" : "✓ Todos los registros están completos"));
     if (nMiss) { const f = el("button", "ghost small", onlyMissing ? "Ver todos" : "Ver solo incompletos"); f.onclick = () => { onlyMissing = !onlyMissing; renderList(); }; bar.appendChild(f); }
+    const nAsu = rows.filter(x => x.kmFin !== "" && !String(x.asunto || "").trim()).length;
+    if (nAsu) { const f = el("button", "primary small", "Completar " + nAsu + (nAsu === 1 ? " asunto" : " asuntos")); f.onclick = () => openBatchAsuntos("mes"); bar.appendChild(f); }
     list.appendChild(bar);
   }
   rows.slice().reverse().forEach(x => {
@@ -1703,7 +2012,15 @@ function editRow(x) {
       ok.disabled = true; ok.textContent = "Guardando…";
       const r = await call("save", { row: x.r, entry, photoSlots: [], keepCarga: true });
       if (!r.ok) { err.textContent = r.error; err.hidden = false; ok.disabled = false; ok.textContent = "Guardar cambios"; return; }
-      closeModal(); banner("ok", "Fila " + x.r + " actualizada", "", null, "ok"); loadSheet();
+      closeModal();
+      const oldFin = num(x.kmFin), newFin = num(entry.kmFin);
+      const chain = oldFin !== null && newFin !== null && oldFin !== newFin ? kmChain(x, oldFin) : [];
+      banner("ok", "Fila " + x.r + " actualizada", chain.length ? "La fila " + chain[0].r + " empezaba con el km anterior (" + fmt(oldFin) + "). ¿Corrijo la cadena?" : "",
+        chain.length ? [
+          { label: "Solo el km inicial de la fila " + chain[0].r, cls: "primary", run: () => cascadeKm(chain.slice(0, 1), newFin, 0) },
+          { label: "Recorrer " + chain.length + (chain.length === 1 ? " fila" : " filas") + " (" + (newFin - oldFin > 0 ? "+" : "") + fmt(newFin - oldFin) + " km)", run: () => cascadeKm(chain, newFin, newFin - oldFin) },
+          { label: "No", run: loadSheet }] : null, "ok");
+      if (!chain.length) loadSheet();
     };
     let armed = false;
     del.onclick = async () => {

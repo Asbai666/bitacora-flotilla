@@ -37,6 +37,12 @@ object Siren {
         } catch (e: Exception) { }
     }
 
+    /** Un solo aviso corto (· · ·) cuando la app ya está en pantalla. */
+    fun tap(ctx: Context) {
+        val v = vibrator(ctx.applicationContext) ?: return
+        try { v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 120, 90, 120, 90, 120), -1)) } catch (e: Exception) { }
+    }
+
     fun stop(ctx: Context) {
         main.removeCallbacks(autoStop)
         try { (vib ?: vibrator(ctx.applicationContext))?.cancel() } catch (e: Exception) { }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accesos rápidos: mantén presionado el ícono de la app -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="parada" android:enabled="true" android:icon="@drawable/ic_sc_stop"
+        android:shortcutShortLabel="@string/sc_stop" android:shortcutLongLabel="@string/sc_stop_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="mx.ajm.bitacora" android:targetClass="mx.ajm.bitacora.MainActivity">
+            <extra android:name="alert" android:value="addstop" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="fin" android:enabled="true" android:icon="@drawable/ic_sc_end"
+        android:shortcutShortLabel="@string/sc_end" android:shortcutLongLabel="@string/sc_end_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="mx.ajm.bitacora" android:targetClass="mx.ajm.bitacora.MainActivity">
+            <extra android:name="alert" android:value="finish" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="inicio" android:enabled="true" android:icon="@drawable/ic_sc_start"
+        android:shortcutShortLabel="@string/sc_start" android:shortcutLongLabel="@string/sc_start_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="mx.ajm.bitacora" android:targetClass="mx.ajm.bitacora.MainActivity">
+            <extra android:name="alert" android:value="startday" />
+        </intent>
+    </shortcut>
+</shortcuts>

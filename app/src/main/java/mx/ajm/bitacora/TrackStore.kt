@@ -225,7 +225,10 @@ class StopDetector(private val minutes: Int, radius: Int = 150) {
     sealed class Event {
         data class Opened(val stop: Stop) : Event()
         data class Closed(val stop: Stop) : Event()
+        /** Se volvió a detener junto a la parada anterior poco después: es la misma parada (sin aviso nuevo). */
+        data class Merged(val stop: Stop) : Event()
     }
+    private val MERGE_MS = 10 * 60_000L
 
     fun feed(p: Pt, stops: MutableList<Stop>): Event? {
         if (p.acc > 50f) return null
@@ -244,6 +247,14 @@ class StopDetector(private val minutes: Int, radius: Int = 150) {
         if (d <= RADIO) {
             lastInsideT = p.t
             if (p.t - anchorT >= minutes * 60_000L) {
+                // mover el vehículo unos metros (estacionarse mejor, ir por algo a la esquina) no es otra parada
+                val prev = stops.lastOrNull()
+                if (prev != null && !prev.open && anchorT - prev.end <= MERGE_MS &&
+                    TrackStore.meters(prev.lat, prev.lon, anchorLat, anchorLon) <= RADIO * 2) {
+                    prev.open = true; prev.end = p.t; openIndex = stops.size - 1
+                    anchorLat = prev.lat; anchorLon = prev.lon
+                    return Event.Merged(prev)
+                }
                 val s = Stop(anchorT, p.t, anchorLat, anchorLon)
                 stops.add(s); openIndex = stops.size - 1
                 return Event.Opened(s)

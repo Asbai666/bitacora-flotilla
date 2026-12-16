@@ -71,3 +71,10 @@ Exportar a XLSX y la pestaña Equipo ya no esperan el candado de escritura: una 
 no frena los guardados ni se queda esperando a que terminen. Los guardados esperan hasta 90 s; si aun así la hoja
 está ocupada, la app lo reintenta sola desde la cola.
 Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la dirección /exec no cambia).
+
+## Versión 10 (app 4.7)
+
+- **saveMany**: guarda varias filas en un solo envío (paradas detectadas juntas, asuntos completados en lote, km en cadena).
+- **state**: guarda en Google si el día está en curso, cerrado o en descanso, para recuperarlo al reinstalar o reabrir.
+- La app 4.7 funciona también con la versión 9 (guarda fila por fila), pero es más lenta.
+Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la dirección /exec no cambia).

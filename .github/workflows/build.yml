@@ -6,7 +6,30 @@ on:
 permissions:
   contents: write
 jobs:
+  pruebas:
+    name: Pruebas de la bitácora
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: El código de la app está unido y sin errores de sintaxis
+        run: |
+          python3 tools/build_web.py --check
+          node --check app/src/main/assets/app.js
+          cp apps-script/Code.gs /tmp/Code.js && node --check /tmp/Code.js
+      - name: Instalar navegador de pruebas
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Probar el llenado de la bitácora (teléfono y hoja simulados)
+        run: python3 tests/test_app.py
   apk:
+    needs: pruebas
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +51,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.6.${{ github.run_number }}
-          name: Bitácora Flotilla 4.6 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
-          body: "Bitácora Flotilla 4.6 · por Asbai Jiménez (AJM). Reabrir el día si se cerró por error (deshacer el cierre o seguir con tramo nuevo) y quitar un descanso marcado por error. Cerrar el día lejos de casa pide un segundo toque. Mucho más rápida con días largos: el GPS ya no se relee completo en cada actualización. Requiere Code.gs versión 9."
+          tag_name: v4.7.${{ github.run_number }}
+          name: Bitácora Flotilla 4.7 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
+          body: "Bitácora Flotilla 4.7 · por Asbai Jiménez (AJM). Asuntos de un toque, lugares conocidos, completar asuntos en lote, varias paradas en un solo envío, km en cadena, estado del día en Google, paradas cercanas agrupadas, accesos rápidos, resumen y reporte por WhatsApp, recordatorio de factura, respaldo del estado y pruebas automáticas. Requiere Code.gs versión 10."
           files: BitacoraFlotilla.apk
           make_latest: true

@@ -46,14 +46,16 @@ function doPost(e) {
       return json_({ ok: false, busy: true, error: 'La bitácora está ocupada guardando otro registro. Intenta de nuevo en unos segundos.' });
     if (req.action === 'register') return json_(register_(req));
     CTX = req.key ? user_(req.key) : null;      // sin clave: apps anteriores del coordinador → bitácora original
-    if (CTX && ['save', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
+    if (CTX && ['save', 'saveMany', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
     switch (req.action) {
-      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 9, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
+      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 10, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
       case 'insert': return json_(insert_(req));
       case 'team':   return json_(team_());
       case 'xlsx':   return json_(xlsx_(req));
       case 'carga':  return json_(carga_(req));
-      case 'read':   { const fx = maybeFixEvidence_(); const r = read_(); if (fx && fx.moved) r.evidenceFixed = fx; return json_(r); }
+      case 'read':   { const fx = maybeFixEvidence_(); const r = read_(); if (fx && fx.moved) r.evidenceFixed = fx; r.state = state_({}).state; return json_(r); }
+      case 'saveMany': return json_(saveMany_(req));
+      case 'state':  return json_(state_(req));
       case 'save':   return json_(save_(req));
       case 'rest':   return json_(rest_(req));
       case 'delete': return json_(del_(req));
@@ -241,6 +243,35 @@ function continuity_(sh, r) {
     return 'El km inicial (' + ini + ') no coincide con el final de la fila ' + (CONFIG.FIRST_ROW + i) + ' (' + prevFin + ').';
   }
   return null;
+}
+
+// Varias filas de un solo envío (v10): paradas detectadas juntas, asuntos completados en lote y km corregidos en cadena.
+// Cada elemento es { row, entry }; sin row se escribe en la siguiente fila libre, en orden. Sin fotos.
+function saveMany_(req) {
+  const sh = sh_();
+  const items = req.items || [];
+  items.forEach(it => validate_(it.entry || {}));
+  let archived = null;
+  const rows = [];
+  items.forEach(it => {
+    const e = it.entry || {};
+    if (!it.row && !archived) archived = ensureMonth_(sh, e.fTras || e.fCarga) || true;
+    const r = pickRow_(sh, it.row);
+    writeRow_(sh, r, e);
+    rows.push(r);
+  });
+  SpreadsheetApp.flush();
+  const warn = rows.length ? continuity_(sh, rows[rows.length - 1]) : null;
+  return { ok: true, rows: rows, warn: warn, archived: archived && archived !== true ? archived : null };
+}
+
+// Estado del día guardado en Google (v10): si el teléfono pierde sus datos o se reabre un día, la app sabe
+// si el día está en curso, cerrado o en descanso sin tener que adivinarlo por la última fila.
+function state_(req) {
+  const k = 'st:' + sheetId_();
+  if (req.state) { PROPS.setProperty(k, JSON.stringify(Object.assign({}, req.state, { at: new Date().toISOString() }))); return { ok: true }; }
+  const s = PROPS.getProperty(k);
+  return { ok: true, state: s ? JSON.parse(s) : null };
 }
 
 function save_(req) {
@@ -791,5 +822,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v9 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v10 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.

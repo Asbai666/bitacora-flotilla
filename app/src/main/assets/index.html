@@ -126,6 +126,12 @@ button:disabled{opacity:.45}
 .chips .hint{width:100%}
 .chip{font-family:var(--mono);font-size:14px;font-weight:700;padding:6px 10px;border-radius:999px;background:#0d1318;border:1px solid var(--line);color:var(--ink)}
 .chip.on{background:var(--fuel);color:#1b1203;border-color:transparent}
+.chip.sug{border-color:var(--sky,var(--fuel));color:var(--sky,var(--fuel))} .chip.sug.on{background:var(--sky,var(--fuel));color:#04121a}
+.batch{display:grid;gap:6px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.batch .bh{font:700 12px var(--mono);color:var(--muted)} .batch .bt{font-size:13px;color:var(--ink)}
+.batch .chip{font-size:12px;padding:5px 9px}
+.rtable{display:grid;gap:2px;font:12.5px var(--mono)} .rtable .rr{padding:5px 2px;border-bottom:1px dotted var(--line);white-space:pre-wrap} .rtable .rr.bad,.hint.bad{color:var(--bad)}
+.missbar{flex-wrap:wrap}
 .bigkm{font-family:var(--mono);font-size:30px;font-weight:700;text-align:center;letter-spacing:.08em;padding:12px}
 select{appearance:none}
 
@@ -586,6 +592,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
       <button class="act stop" id="actStop"><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span><span><b>Agregar parada</b><span class="s" id="actStopS"></span></span><span class="chev">›</span></button>
       <button class="act end" id="actEnd"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span><span><b>Fin de día</b><span class="s" id="actEndS"></span></span><span class="chev">›</span></button>
     </section>
+    <button class="reopen share" id="actShare" hidden>✉ Enviar resumen del día por WhatsApp</button>
     <button class="reopen" id="actReopen" hidden>↺ Reabrir el día</button>
     <div class="acthint" id="actHint"></div>
     <div class="qinfo" id="qInfo" hidden></div>
@@ -604,6 +611,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
       <div class="r"><span class="k">Rendimiento km/L</span><span class="v s" id="mRend">—</span></div>
     </div>
     <button class="primary" id="btnCargaReg">+ Registrar carga de combustible</button>
+    <button class="ghost" id="btnReport">▤ Reporte del mes (km por día, rendimiento por carga, días sin registro)</button>
     <div class="list" id="list"><div class="empty">Conecta la hoja para ver los registros.</div></div>
     <button class="ghost small" id="btnReload">Actualizar desde la hoja</button>
     <div class="card">
@@ -640,6 +648,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
       <h3>Mi bitácora</h3>
       <div class="homebox"><svg viewBox="0 0 24 24" style="stroke:var(--fuel)"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><div><b id="meName">—</b><div class="hint" id="meInfo"></div></div></div>
       <div class="actions"><button class="primary small" id="btnMySheet">Abrir mi hoja en Google Sheets</button></div>
+      <button class="ghost small" id="btnStateHist">↺ Recuperar un estado anterior del día</button>
       <button class="linkbtn" id="btnLogout" style="color:var(--bad)">Cambiar de usuario en este teléfono</button>
 
       <h3>Domicilio particular</h3>
@@ -687,7 +696,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
     <div class="card about">
       <div class="ajm big" aria-hidden="true"><span>AJM</span></div>
       <div>
-        <b>Bitácora Flotilla 4.6</b>
+        <b>Bitácora Flotilla 4.7</b>
         <div>Diseñada y desarrollada por <b>Asbai Jiménez</b></div>
         <div class="hint">Coordinación PI · Distrito Huehuetoca</div>
         <div class="hint">© 2026 Asbai Jiménez. Todos los derechos reservados.</div>
@@ -724,7 +733,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
     <div class="ok">Lector de odómetro (OCR) .. listo</div>
     <div class="ok">Enlace con Google Sheets .. listo</div>
     <div class="bar"><i></i></div>
-    <div class="t">BITÁCORA FLOTILLA v4.6</div>
+    <div class="t">BITÁCORA FLOTILLA v4.7</div>
     <div class="a">by Asbai Jiménez · AJM · Coordinación PI · Distrito Huehuetoca</div>
   </div>
 </div>

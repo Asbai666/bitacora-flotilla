@@ -169,6 +169,10 @@ class TrackingService : Service() {
                 store.saveStops(date, stops)
                 MainActivity.emit("stopClosed", ev.stop.toJson())
             }
+            is StopDetector.Event.Merged -> {   // misma parada que la anterior: se alarga, sin vibrar otra vez
+                store.saveStops(date, stops)
+                MainActivity.emit("track", store.summary(date))
+            }
             null -> if (detector.openIndex >= 0) store.saveStops(date, stops)
         }
         try { store.stateFile().writeText(detector.toJson().toString()) } catch (e: Exception) { }
@@ -199,6 +203,9 @@ class TrackingService : Service() {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(Alerts.openAppIntent(this))
+        // accesos directos desde la notificación, sin buscar la app
+        .addAction(R.drawable.ic_stat, "Agregar parada", Alerts.openAppIntent(this, "addstop"))
+        .addAction(R.drawable.ic_stat, "Fin de día", Alerts.openAppIntent(this, "finish"))
         .build()
 
     private fun finish() {
