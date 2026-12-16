@@ -11,8 +11,8 @@ android {
         applicationId = "mx.ajm.bitacora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "4.5"
+        versionCode = 22
+        versionName = "4.6"
     }
 
     signingConfigs {

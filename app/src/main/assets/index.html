@@ -261,6 +261,7 @@ html,body{overflow-x:hidden}
 /* ---- las tres acciones ---- */
 .acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .acthint{text-align:center;font-size:12.5px;color:var(--muted);margin-top:-6px}
+.reopen{background:transparent;border:1px dashed var(--line);color:var(--sky,var(--fuel));font:600 12.5px var(--mono);padding:9px;border-radius:10px;margin-top:-4px}
 .acthint b{color:var(--ink)}
 .act{display:grid;justify-items:center;align-content:start;gap:8px;padding:12px 6px;border-radius:18px;text-align:center;border:1px solid var(--line);background:var(--panel);width:100%;font-weight:400}
 .act .ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center}
@@ -585,6 +586,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
       <button class="act stop" id="actStop"><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span><span><b>Agregar parada</b><span class="s" id="actStopS"></span></span><span class="chev">›</span></button>
       <button class="act end" id="actEnd"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span><span><b>Fin de día</b><span class="s" id="actEndS"></span></span><span class="chev">›</span></button>
     </section>
+    <button class="reopen" id="actReopen" hidden>↺ Reabrir el día</button>
     <div class="acthint" id="actHint"></div>
     <div class="qinfo" id="qInfo" hidden></div>
 
@@ -685,7 +687,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
     <div class="card about">
       <div class="ajm big" aria-hidden="true"><span>AJM</span></div>
       <div>
-        <b>Bitácora Flotilla 4.5</b>
+        <b>Bitácora Flotilla 4.6</b>
         <div>Diseñada y desarrollada por <b>Asbai Jiménez</b></div>
         <div class="hint">Coordinación PI · Distrito Huehuetoca</div>
         <div class="hint">© 2026 Asbai Jiménez. Todos los derechos reservados.</div>
@@ -722,7 +724,7 @@ body.term .boot{display:grid;gap:6px;font-family:var(--mono);font-size:12.5px;co
     <div class="ok">Lector de odómetro (OCR) .. listo</div>
     <div class="ok">Enlace con Google Sheets .. listo</div>
     <div class="bar"><i></i></div>
-    <div class="t">BITÁCORA FLOTILLA v4.5</div>
+    <div class="t">BITÁCORA FLOTILLA v4.6</div>
     <div class="a">by Asbai Jiménez · AJM · Coordinación PI · Distrito Huehuetoca</div>
   </div>
 </div>

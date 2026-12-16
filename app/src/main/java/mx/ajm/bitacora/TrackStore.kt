@@ -46,14 +46,44 @@ class TrackStore(private val ctx: Context) {
         pointsFile(date).appendText("${p.t},${p.lat},${p.lon},${p.acc},${p.speed}\n")
     }
 
-    fun points(date: String): List<Pt> {
+    /**
+     * Puntos del día. Se guardan en memoria y, cuando el archivo crece, solo se leen las líneas nuevas:
+     * antes cada consulta leía y recorría el archivo completo del día (miles de líneas), varias veces por pantalla.
+     */
+    fun points(date: String): List<Pt> = synchronized(Cache) {
         val f = pointsFile(date)
-        if (!f.exists()) return emptyList()
-        return f.readLines().mapNotNull { l ->
-            val s = l.split(",")
-            if (s.size < 5) null else try {
-                Pt(s[0].toLong(), s[1].toDouble(), s[2].toDouble(), s[3].toFloat(), s[4].toFloat())
-            } catch (e: Exception) { null }
+        if (!f.exists()) { if (Cache.date == date) Cache.reset(""); return emptyList() }
+        val len = f.length()
+        if (Cache.date != date || len < Cache.len) Cache.reset(date)
+        if (len > Cache.len) {
+            java.io.RandomAccessFile(f, "r").use { r ->
+                r.seek(Cache.len)
+                val buf = ByteArray((len - Cache.len).toInt()); r.readFully(buf)
+                val txt = String(buf, Charsets.UTF_8)
+                val cut = txt.lastIndexOf('\n') + 1          // una línea a medio escribir se lee la próxima vez
+                txt.substring(0, cut).split('\n').forEach { l -> parse(l)?.let { Cache.add(it) } }
+                Cache.len += txt.substring(0, cut).toByteArray(Charsets.UTF_8).size
+            }
+        }
+        ArrayList(Cache.pts)   // copia: el servicio puede seguir agregando puntos mientras la pantalla lee
+    }
+
+    private fun parse(l: String): Pt? {
+        val s = l.split(",")
+        return if (s.size < 5) null else try {
+            Pt(s[0].toLong(), s[1].toDouble(), s[2].toDouble(), s[3].toFloat(), s[4].toFloat())
+        } catch (e: Exception) { null }
+    }
+
+    /** Caché compartida (servicio y pantalla viven en el mismo proceso). Lleva la distancia acumulada del día. */
+    private object Cache {
+        var date = ""; var len = 0L
+        val pts = ArrayList<Pt>()
+        var km = 0.0; var lastGood: Pt? = null
+        fun reset(d: String) { date = d; len = 0L; pts.clear(); km = 0.0; lastGood = null }
+        fun add(p: Pt) {
+            pts.add(p)
+            if (p.acc <= 40f) { lastGood?.let { val m = TrackStore.meters(it.lat, it.lon, p.lat, p.lon); if (m > 8) km += m }; lastGood = p }
         }
     }
 
@@ -80,6 +110,7 @@ class TrackStore(private val ctx: Context) {
     }
 
     fun distanceKm(date: String, from: Long = 0L, to: Long = Long.MAX_VALUE): Double {
+        if (from <= 0L && to == Long.MAX_VALUE) { points(date); synchronized(Cache) { if (Cache.date == date) return Cache.km / 1000.0 } }
         val pts = points(date).filter { it.acc <= 40f && it.t in from..to }
         var d = 0.0
         for (i in 1 until pts.size) {
@@ -91,10 +122,11 @@ class TrackStore(private val ctx: Context) {
 
     fun summary(date: String): JSONObject {
         val pts = points(date)
+        val km = distanceKm(date)
         return JSONObject().apply {
             put("date", date)
             put("points", pts.size)
-            put("km", Math.round(distanceKm(date) * 10) / 10.0)
+            put("km", Math.round(km * 10) / 10.0)
             put("first", pts.firstOrNull()?.t ?: 0)
             put("last", pts.lastOrNull()?.let { JSONObject().put("t", it.t).put("lat", it.lat).put("lon", it.lon) } ?: JSONObject.NULL)
             val a = JSONArray(); stops(date).forEach { a.put(it.toJson()) }

@@ -23,7 +23,7 @@ if (!A) { document.body.innerHTML = "<p style='padding:20px;color:#fff'>Abre est
 // ---------- puente con Android ----------
 let cbSeq = 1; const cbs = {};
 window.__cb = (id, s) => { const f = cbs[id]; delete cbs[id]; if (f) f(JSON.parse(s)); };
-const nat = (fn, ...args) => new Promise(res => { const id = cbSeq++; cbs[id] = res; A[fn](id, ...args); });
+const nat = (fn, ...args) => new Promise(res => { if (/Stop|Tracking/.test(fn) && typeof trackDirty === "function") trackDirty(); const id = cbSeq++; cbs[id] = res; A[fn](id, ...args); });
 const rawCall = async (action, payload) => {
   const r = await nat("call", action, JSON.stringify(payload));
   if (!r.ok && /^USUARIO_NO_REGISTRADO/.test(r.error || "")) { A.setConfig(JSON.stringify({ userKey: "" })); cfg = JSON.parse(A.config()); r.error = r.error.replace(/^USUARIO_NO_REGISTRADO:\s*/, ""); setTimeout(render, 0); }
@@ -167,6 +167,7 @@ function banner(kind, title, text, actions, id) {
   window.scrollTo({ top: 0, behavior: "smooth" });
   return b;
 }
+function dropBanner(id) { const o = $("banners").querySelector('[data-id="' + id + '"]'); if (o) o.remove(); }
 function beep() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -178,6 +179,7 @@ function beep() {
 }
 
 window.onNative = (type, s) => {
+  if (type !== "perms") trackDirty();
   const d = JSON.parse(s);
   if (type === "alert" && d.kind !== "test") showAlert(d.kind, d.title, d.text);
   if (type === "openAlert") showAlert(d.kind);
@@ -743,7 +745,17 @@ async function startFromDeparture(t) {
 // ---------- 2. AGREGAR PARADA ----------
 const pastDay = () => day.stage === "running" && day.date !== today();
 const lastPointT = () => { const t = trackInfo(); return t.last ? t.last.t : 0; };
-const trackInfo = () => { try { return JSON.parse(A.track(day.date)); } catch (e) { return { km: 0, stops: [], active: false, points: 0, last: null }; } };
+// El resumen del GPS se guarda unos segundos: una sola actualización de pantalla lo pedía hasta 10 veces.
+// Se vuelve a pedir cuando llega un punto o parada nueva (onNative), al cambiar de día o al agregar/quitar paradas.
+let _ti = null, _tiAt = 0;
+const trackDirty = () => { _ti = null; _route = null; };
+const trackInfo = () => {
+  if (_ti && _ti.date === day.date && Date.now() - _tiAt < 4000) return _ti;
+  try { _ti = JSON.parse(A.track(day.date)); } catch (e) { _ti = { km: 0, stops: [], active: false, points: 0, last: null }; }
+  _ti.date = day.date; _tiAt = Date.now(); return _ti;
+};
+let _route = null;
+const routePts = () => { if (!_route || _route.date !== day.date) { let p = []; try { p = JSON.parse(A.route(day.date)); } catch (e) {} _route = { date: day.date, p }; } return _route.p; };
 const pendingStops = () => trackInfo().stops.map((s, i) => ({ s, i })).filter(o => !day.stopsDone[o.s.start]);
 const isHomeStop = s => isHomeText(s.address) || nearHome(s.lat, s.lon);
 
@@ -868,9 +880,11 @@ async function autoRegisterPending(silent) {
   registering = true;
   let last = null, homeStop = null;
   try {
+    const n = pend.filter(o => !isHomeStop(o.s)).length; let k = 0;
     for (const o of pend) {
       const s = o.s;
       if (isHomeStop(s)) { homeStop = o; break; }
+      if (n > 1) banner("alert", "Registrando paradas en la hoja… " + (++k) + " de " + n, "Puedes seguir usando la app; al terminar se abre la última para su asunto.", null, "regprog");
       const ini = num(day.entry.kmIni), tk = A.trackKm(day.date, day.tramoStart || 0, s.start);
       const km = Math.round(ini + (tk || 0));
       const row = await closeTramo(s, km, s.address || coordStr(s.lat, s.lon), coordStr(s.lat, s.lon), "", [], s.start);
@@ -878,7 +892,7 @@ async function autoRegisterPending(silent) {
     }
   } catch (e) {
     banner("bad", "La parada quedó en el recorrido, pero no se guardó en la hoja", e.message + ". Se reintentará sola.", [{ label: "Reintentar ahora", cls: "primary", run: () => autoRegisterPending() }], "regfail");
-  } finally { registering = false; renderToday(); }
+  } finally { registering = false; dropBanner("regprog"); renderToday(); }
   if (silent) return;
   if (homeStop && day.homeAsked !== homeStop.s.start && $("modal").hidden) { day.homeAsked = homeStop.s.start; persist(); showTab("hoy"); openFinish(homeStop.s); return; }
   if (last && $("modal").hidden) { showTab("hoy"); openConfirm(last.s, last.i, last.row, last.km); }
@@ -998,6 +1012,12 @@ async function openFinish(homeStop) {
       if (ini !== null && km < ini) { ik.classList.add("bad"); failMsg(err, "El km final no puede ser menor al inicial del tramo (" + fmt(ini) + ")."); return; }
       const mm = mismatch(ini !== null ? km - ini : null, gpsTramo);
       if (mm && ok.dataset.sure !== String(km)) { ok.dataset.sure = String(km); ik.classList.add("bad"); failMsg(err, mm); return; }
+      // cerrar lejos de casa pide confirmarlo con un segundo toque (evita cerrar el día por error)
+      if (!atHome && !past && !isHomeText($("f_a").value) && ok.dataset.away !== "1") {
+        ok.dataset.away = "1"; ok.classList.add("warnbtn");
+        failMsg(err, "No estás en tu domicilio. Si de verdad terminaste la jornada aquí, toca otra vez «" + ok.textContent + "». Si solo es una parada, cancela y usa Agregar parada.");
+        return;
+      }
       ok.disabled = true; ok.textContent = "Cerrando el día…"; err.hidden = true;
       try {
         await finishDay(km, $("f_a").value.trim(), $("f_aC").value.trim(), asu.value.trim(), homeStop, legacyHome, endT);
@@ -1029,7 +1049,7 @@ async function finishDay(km, a, aC, asunto, homeStop, legacyHome, endT) {
   }
   rememberAsunto(asunto);
   // solo se detiene el GPS si está grabando este mismo día (el de hoy puede seguir grabando)
-  if (trackInfo().active) A.stopTracking();
+  if (trackInfo().active) { A.stopTracking(); trackDirty(); }
   A.setConfig(JSON.stringify({ lastKm: km }));
   const odoTot = km - (dayKmStart() ?? km);
   const k = await nat("exportTrack", day.date, true, String(odoTot));
@@ -1038,6 +1058,69 @@ async function finishDay(km, a, aC, asunto, homeStop, legacyHome, endT) {
   if (past) { day = freshDay(); persist(); banner("ok", "Se cerró el " + fechaLarga(closedDate), "Ya puedes iniciar el día de hoy.", null, "past"); }
   render(); loadSheet();
 }
+
+// ---------- reabrir el día ----------
+// Si el día se cerró (o se marcó como descanso) por error, se puede reabrir el mismo día.
+const canReopen = () => (day.stage === "closed" || day.stage === "rest") && day.date === today();
+function openReopen() {
+  if (!canReopen()) return;
+  if (day.stage === "rest") {
+    openModal(sh => {
+      sh.append(el("h2", "", "Quitar el día de descanso"), el("p", "hint", "Se borra la fila de “DÍA DE DESCANSO” de hoy" + (day.row ? " (fila " + day.row + ")" : "") + " y podrás iniciar el día normalmente."));
+      const err = el("div", "err"); err.hidden = true;
+      const yes = el("button", "warnbtn", "Sí, quitar el descanso"), no = el("button", "ghost", "Cancelar"); no.onclick = closeModal;
+      yes.onclick = async () => {
+        yes.disabled = true; yes.textContent = "Quitando…";
+        if (day.row && !isTmp(day.row)) { const r = await call("delete", { row: day.row }); if (!r.ok) { failMsg(err, r.error); yes.disabled = false; yes.textContent = "Reintentar"; return; } }
+        closeModal(); day = freshDay(); persist(); render(); loadSheet();
+        banner("ok", "Se quitó el día de descanso", "Ya puedes iniciar el día con Inicio de día.", null, "reopen");
+      };
+      const r = el("div", "actions"); r.append(yes, no); sh.append(err, r);
+    }, "reopen");
+    return;
+  }
+  const ld = day.done[day.done.length - 1];
+  const kmEnd = day.kmEnd ?? (ld ? num(ld.entry.kmFin) : null);
+  openModal(sh => {
+    sh.append(el("h2", "", "Reabrir el día"), el("p", "hint", "El día se cerró a las " + (day.endedAt ? hm(day.endedAt) : "—") + (kmEnd !== null ? " con km " + fmt(kmEnd) : "") + ". Elige cómo seguir; el recorrido vuelve a grabarse."));
+    const err = el("div", "err"); err.hidden = true;
+    const busy = b => { [o1, o2].forEach(x => { if (x) x.disabled = true; }); b.textContent = "Reabriendo…"; };
+    let o1 = null;
+    if (ld && !isTmp(ld.row)) {
+      o1 = el("button", "primary big", "Deshacer el cierre");
+      sh.append(o1, el("p", "hint", "El último registro (fila " + ld.row + ": " + (ld.de || "—") + " → " + (ld.a || "—") + ") vuelve a quedar abierto: se borran su km final, su destino y su asunto, y sigues ese mismo tramo. Úsalo si cerraste antes de llegar."));
+      o1.onclick = async () => {
+        busy(o1);
+        const e = Object.assign({}, ld.entry, { kmFin: "", a: "", aC: "", asunto: /regreso a domicilio/i.test(ld.entry.asunto || "") ? "" : (ld.entry.asunto || "") });
+        const r = await call("save", { row: ld.row, entry: e });
+        if (!r.ok) { failMsg(err, r.error); o1.disabled = o2.disabled = false; o1.textContent = "Reintentar"; return; }
+        day.done.pop();
+        Object.keys(day.stopsDone).forEach(k => { if (day.stopsDone[k].row === ld.row) { day.stopsDone[k] = { row: null, reopened: true }; day.homeAsked = +k; } });
+        day.entry = e; day.row = ld.row;
+        reopened();
+      };
+    }
+    const o2 = el("button", o1 ? "ghost big" : "primary big", "Seguir con un tramo nuevo");
+    sh.append(o2, el("p", "hint", "Los registros se quedan como están y empieza un tramo nuevo desde " + (ld ? (ld.a || "el último destino") : "el último registro") + (kmEnd !== null ? " (km " + fmt(kmEnd) + ")" : "") + ". Úsalo si sí llegaste ahí y vas a salir otra vez."));
+    o2.onclick = () => {
+      busy(o2);
+      day.row = null; day.tramoStart = Date.now();
+      day.entry = { fTras: day.date, kmIni: kmEnd !== null ? String(kmEnd) : "", de: ld ? ld.a : "", deC: ld ? (ld.entry.aC || "") : "", asunto: "" };
+      reopened(ld && /regreso a domicilio/i.test(ld.entry.asunto || "") && !isTmp(ld.row) ? ld : null);
+    };
+    const no = el("button", "ghost", "Cancelar"); no.onclick = closeModal;
+    const r = el("div", "actions"); r.appendChild(no); sh.append(err, r);
+  }, "reopen");
+}
+async function reopened(fixLast) {
+  day.stage = "running"; day.kmEnd = null; day.endedAt = null; day.kml = null;
+  persist(); closeModal(); render();
+  await startTracking();
+  banner("ok", "Día reabierto", "El recorrido se está grabando otra vez" + (day.row ? " y el tramo de la fila " + day.row + " quedó abierto." : ". El tramo nuevo sale de " + (day.entry.de || "tu último destino") + ".") + " Ciérralo con Fin de día al llegar a casa.",
+    fixLast ? [{ label: "Cambiar el asunto “Regreso a domicilio” de la fila " + fixLast.row, cls: "primary", run: () => { const x = (sheet.rows || []).find(y => y.r === fixLast.row); if (x) editRow(x); } }] : null, "reopen");
+  loadSheet();
+}
+$("actReopen").onclick = () => openReopen();
 
 // ---------- pantalla Hoy ----------
 async function shareKml(scope) {
@@ -1097,7 +1180,7 @@ function renderMap(t) {
   initMap(); if (!map) return;
   const active = day.stage === "running" || day.stage === "closed";
   let pts = [];
-  if (active) { try { pts = JSON.parse(A.route(day.date)); } catch (e) { pts = []; } }
+  if (active) pts = routePts();
   const stops = active ? t.stops : [];
   routeLine.setLatLngs(pts);
   marks.clearLayers();
@@ -1166,6 +1249,8 @@ function renderActions() {
   $("actStopS").textContent = run ? "Tramo " + (day.done.length + 1) + " · foto del odómetro y asunto" : stg === "closed" ? (day.done.length - 1 === 1 ? "1 parada registrada" : day.done.length - 1 > 1 ? day.done.length - 1 + " paradas registradas" : "Sin paradas") : "Disponible al iniciar el día";
   $("actEndS").textContent = past ? "Cierra primero el " + fechaLarga(day.date) : homePend ? "Llegaste al domicilio: cierra el día" : run ? "Foto del odómetro al llegar" : stg === "closed" ? "Cerrado" + (day.endedAt ? " a las " + hm(day.endedAt) : "") + (day.kmEnd != null ? " · km " + fmt(day.kmEnd) : "") : "Disponible al iniciar el día";
   $("actStart").classList.toggle("next", stg === "idle");
+  $("actReopen").hidden = !canReopen();
+  $("actReopen").textContent = stg === "rest" ? "↺ Quitar el día de descanso (si fue por error)" : "↺ Reabrir el día (si se cerró por error)";
   $("actStop").classList.toggle("next", run && !homePend);
   $("actEnd").classList.toggle("next", homePend);
   // indicación de lo que sigue, debajo de los botones
@@ -1772,7 +1857,7 @@ $("btnMySheet").onclick = () => { if (cfg.sheetUrl) A.openUrl(cfg.sheetUrl); };
 $("btnLogout").onclick = () => {
   const b = $("btnLogout");
   if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Toca otra vez: se desvincula este teléfono (la hoja no se borra)"; return; }
-  A.disarm(); if (day.stage === "running") A.stopTracking();
+  A.disarm(); if (day.stage === "running") { A.stopTracking(); trackDirty(); }
   A.setConfig(JSON.stringify({ userKey: "", sheetUrl: "", employee: "", email: "" }));
   ["bitacora-dia-v1", "bitacora-carga", "bitacora-gps-filas", "bitacora-salida-atendida"].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
   location.reload();

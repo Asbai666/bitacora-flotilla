@@ -28,8 +28,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.5.${{ github.run_number }}
-          name: Bitácora Flotilla 4.5 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
-          body: "Bitácora Flotilla 4.5 · por Asbai Jiménez (AJM). Alertas sin sonido: vibración con patrón · · · — que se repite hasta abrir la app (máx. 3 min). Mapa con radar marítimo centrado en tu ubicación. Vista compacta mientras grabas sin paradas pendientes. Requiere Code.gs versión 9."
+          tag_name: v4.6.${{ github.run_number }}
+          name: Bitácora Flotilla 4.6 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
+          body: "Bitácora Flotilla 4.6 · por Asbai Jiménez (AJM). Reabrir el día si se cerró por error (deshacer el cierre o seguir con tramo nuevo) y quitar un descanso marcado por error. Cerrar el día lejos de casa pide un segundo toque. Mucho más rápida con días largos: el GPS ya no se relee completo en cada actualización. Requiere Code.gs versión 9."
           files: BitacoraFlotilla.apk
           make_latest: true
