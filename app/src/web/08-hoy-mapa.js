@@ -101,7 +101,12 @@ function renderCluster() {
   $("tRend").textContent = ms.rend !== null ? fmt(ms.rend, 1) : "—";
   $("tRendS").textContent = ms.rend !== null ? "del mes" : "sin cargas";
   const lit = ms.rend ? kmUse / ms.rend : null;
-  $("tLit").textContent = lit !== null && active ? fmt(lit, 1) + " L" : "—";
+  $("tLit").textContent = lit !== null && active ? "≈ " + fmt(lit, 1) + " L" : "litros —";
+  const nStops = day.done.length ? day.done.length - (day.stage === "closed" ? 1 : 0) : (t.stops || []).length;
+  const nSin = day.done.filter(sinAsunto).length;
+  $("tStops").textContent = String(Math.max(0, nStops));
+  $("tStopsS").textContent = nSin ? nSin + " sin asunto" : active ? "registradas" : "";
+  $("tStopsS").style.color = nSin ? "var(--bad)" : "";
   $("tLitS").textContent = ms.rend ? "estimado" : "sin datos";
   $("tGas").textContent = lit !== null && precio && active ? "$" + fmt(lit * precio, lit * precio >= 100 ? 0 : 2) : "—";
   $("tGasS").textContent = precio ? money(precio) + "/L" : "estimado";
@@ -127,7 +132,7 @@ function renderActions() {
   $("actStart").classList.toggle("next", stg === "idle");
   $("actReopen").hidden = !canReopen();
   $("actShare").hidden = stg !== "closed";
-  $("actReopen").textContent = stg === "rest" ? "↺ Quitar el día de descanso (si fue por error)" : "↺ Reabrir el día (si se cerró por error)";
+  $("actReopen").textContent = stg === "rest" ? "Quitar el día de descanso (si fue por error)" : "Reabrir el día (si se cerró por error)";
   $("actStop").classList.toggle("next", run && !homePend);
   $("actEnd").classList.toggle("next", homePend);
   // indicación de lo que sigue, debajo de los botones
@@ -189,11 +194,18 @@ function applyFocus() {
   const was = document.body.classList.contains("focus");
   document.body.classList.toggle("focus", focus);
   const b = $("detToggle"); b.hidden = !run || att;
-  b.textContent = focus ? "▾ Ver detalles del día" : "▴ Ocultar detalles";
+  b.textContent = focus ? "Ver el recorrido del día" : "Ocultar el recorrido";
   if (was !== focus && map) setTimeout(() => { map.invalidateSize(); placeRadar(); }, 60);
 }
 $("detToggle").onclick = () => { showDetails = !showDetails; applyFocus(); };
-function renderToday() { renderCluster(); renderActions(); renderTimeline(); applyFocus(); }
+// los botones de abajo solo ocupan lugar cuando hay alguno disponible
+function dockSpace() {
+  const any = ["actStart", "actStop", "actEnd"].some(id => !$(id).disabled);
+  const show = any && !document.body.classList.contains("tab-other") && !document.body.classList.contains("unreg");
+  document.querySelector(".dock").hidden = !show;
+  document.body.style.setProperty("--dock", show ? "78px" : "0px");
+}
+function renderToday() { renderCluster(); renderActions(); renderTimeline(); applyFocus(); dockSpace(); }
 $("actStart").onclick = () => openStart();
 $("actStop").onclick = () => openStop();
 $("actEnd").onclick = () => openFinish();

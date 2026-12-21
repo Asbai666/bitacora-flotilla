@@ -78,3 +78,10 @@ Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la 
 - **state**: guarda en Google si el día está en curso, cerrado o en descanso, para recuperarlo al reinstalar o reabrir.
 - La app 4.7 funciona también con la versión 9 (guarda fila por fila), pero es más lenta.
 Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la dirección /exec no cambia).
+
+## Versión 11 (app 5.0)
+
+- **saveDay**: guarda un día completo en su lugar por fecha (días atrasados), aunque ya haya días posteriores en la hoja.
+  Con `replace` quita antes las filas de ese día; si alguna trae una carga de combustible, no toca nada.
+- Probado con una hoja simulada: `node tests/gs/t_saveday.js apps-script/Code.gs`.
+Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la dirección /exec no cambia).

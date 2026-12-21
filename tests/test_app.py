@@ -31,8 +31,10 @@ def check(name, cond, info=""):
     print(("  ok   " if cond else "  FALLA ") + name + ("" if cond else "  →  " + str(info)))
     if not cond: FAILS.append(name)
 
-def open_app(p, rows, extra=None):
+def open_app(p, rows, extra=None, now=None):
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 400, "height": 860})
+    if now:   # fecha fija para que la prueba no dependa del día en que corre
+        pg.add_init_script("(()=>{const off=%d-Date.now(),D=Date;class FD extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}};window.Date=FD})()" % int(now.timestamp() * 1000))
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route("**/tile.openstreetmap.org/**", lambda r: r.abort())
     pg.goto(f"file://{SIM}/index.html"); pg.evaluate("localStorage.clear()")
@@ -57,7 +59,7 @@ def t_reabrir(p):
         check("el día se ve cerrado", pg.inner_text("#dayPill").upper() == "DÍA CERRADO", pg.inner_text("#dayPill"))
         pg.click("#actReopen"); pg.wait_for_timeout(300); pg.click(f"#sheet button:has-text('{choice}')"); pg.wait_for_timeout(1200)
         rows = rows_of(pg); dd = day_of(pg)
-        check(choice + ": grabando otra vez", pg.inner_text("#dayPill").upper() == "GRABANDO" and pg.evaluate("__S.tracking"))
+        check(choice + ": grabando otra vez", pg.inner_text("#dayPill").upper() == "EN RUTA" and pg.evaluate("__S.tracking"))
         if choice.startswith("Deshacer"):
             check("la fila 11 quedó abierta", rows[-1]["kmFin"] == "" and dd.get("row") == 11 and dd["entry"]["kmIni"] == "57030", rows[-1])
         else:
@@ -116,7 +118,9 @@ def t_km_en_cadena(p):
             R(12, T, 57000, 57010, "Arranque de operaciones", "Domicilio particular · Casa", "Salitrillo"), R(13, T, 57010, "", "", "Salitrillo", "")]
     b, pg, errs = open_app(p, rows)
     pg.click("#t-reg"); pg.wait_for_timeout(300)
-    pg.locator(".rec").filter(has_text="Comida").first.click(); pg.wait_for_timeout(300)
+    g = pg.locator(".dgroup").filter(has_text="Comida").first
+    if "open" not in (g.get_attribute("class") or ""): g.locator(".dayhead").click(); pg.wait_for_timeout(200)
+    g.locator(".rec").filter(has_text="Comida").first.click(); pg.wait_for_timeout(300)
     pg.fill("#e_kmFin", "56962"); pg.click("#sheet button:has-text('Guardar cambios')"); pg.wait_for_timeout(800)
     pg.locator("#banners .banner").first.locator("button").nth(1).click(); pg.wait_for_timeout(1200)
     got = [(x["r"], x["kmIni"], x["kmFin"]) for x in rows_of(pg)]
@@ -126,7 +130,53 @@ def t_km_en_cadena(p):
     check("reporte del mes", "Km por día".upper() in pg.inner_text("#sheet").upper())
     check("sin errores", not errs, errs); b.close()
 
+def t_dias_atrasados(p):
+    print("Días atrasados (asistente)")
+    Z = lambda d: "2026-12-%02d" % d
+    H = "Domicilio particular · Casa"
+    rows = [R(9, Z(14), 59194, 59282, "Auditorías a cuadrilla", H, "Salitrillo", aC="19.832506, -99.212260"),
+            R(10, Z(14), 59282, 59290, "Regreso a domicilio", "Salitrillo", H),
+            R(11, Z(15), 59290, 59412, "Auditorías a cuadrilla", H, "Zumpango"), R(12, Z(15), 59412, 59412, "Regreso a domicilio", "Zumpango", H),
+            R(13, Z(18), 59412, "", "", H, "")]
+    t0 = datetime.datetime(2026, 12, 19, 9, 0).timestamp() * 1000
+    days = {Z(19): {"km": 40, "stops": [dict(start=t0 + 3600e3, end=t0 + 4200e3, lat=19.8325, lon=-99.2122, address="Calle 5, Salitrillo", open=False, minutes=10),
+                                         dict(start=t0 + 9000e3, end=t0 + 9600e3, lat=19.64691, lon=-99.118062, address="Casa", open=False, minutes=10)],
+                    "kmAt": [[t0 + 3600e3, 30], [t0 + 9000e3, 40]]}}
+    b, pg, errs = open_app(p, rows, {"tracking": False, "days": days}, now=datetime.datetime(2026, 12, 21, 9, 0))
+    pg.click("#t-pen"); pg.wait_for_timeout(500)
+    items = pg.locator(".dayitem").all_inner_texts()
+    check("16, 17 y 18 en pendientes", any("16 dic" in x for x in items) and any("17 dic" in x for x in items) and any("18 dic" in x and "abierto" in x for x in items), items)
+    check("el 16 se ve como día sin recorrido", any("16 dic" in x and "sin recorrido" in x for x in items))
+    pg.locator(".dayitem").filter(has_text="16 dic").locator("button:has-text('Fue descanso')").click(); pg.wait_for_timeout(1200)
+    order = [(x["fTras"][8:], x["asunto"][:8]) for x in sorted(rows_of(pg), key=lambda y: y["r"])]
+    check("descanso del 16 entre el 15 y el 18", [o[0] for o in order] == ["14", "14", "15", "15", "16", "18"], order)
+    # completar el 18 (abierto)
+    pg.locator(".dayitem").filter(has_text="18 dic").locator("button").first.click(); pg.wait_for_timeout(400)
+    card = pg.locator(".legcard").first
+    card.locator("input").nth(0).fill("Casa Nueva"); card.locator(".chip").first.click(); card.locator(".kmin input").fill("59450")
+    pg.locator(".legcard.home .kmin input").fill("59490")
+    pg.click("#sheet button:has-text('Guardar el día')"); pg.wait_for_timeout(1500)
+    d18 = [(x["kmIni"], x["kmFin"], x["asunto"]) for x in rows_of(pg) if x["fTras"] == Z(18)]
+    check("18 completo y encadenado", [(a, b) for a, b, _ in d18] == [(59412, 59450), (59450, 59490)] and d18[1][2] == "Regreso a domicilio", d18)
+    # el 19 se arma con el GPS del teléfono
+    it = pg.locator(".dayitem").filter(has_text="19 dic")
+    check("el 19 ofrece armar con el GPS", it.locator("button:has-text('GPS')").count() == 1, it.all_inner_texts())
+    it.locator("button:has-text('GPS')").click(); pg.wait_for_timeout(400)
+    kms = [pg.locator(".legcard .kmin input").nth(i).input_value() for i in range(pg.locator(".legcard").count())]
+    check("km del GPS desde 59490", kms == ["59520", "59530"], kms)
+    if not pg.locator(".legcard").first.locator("input").nth(1).input_value(): pg.locator(".legcard").first.locator(".chip").first.click()
+    pg.click("#sheet button:has-text('Guardar el día')"); pg.wait_for_timeout(1500)
+    d19 = [(x["kmIni"], x["kmFin"], x["a"][:10]) for x in rows_of(pg) if x["fTras"] == Z(19)]
+    check("19 guardado con el GPS", [(a, b) for a, b, _ in d19] == [(59490, 59520), (59520, 59530)], d19)
+    # editar un día completo desde la bitácora (el 14)
+    pg.click("#t-reg"); pg.wait_for_timeout(400)
+    g = pg.locator(".dgroup").filter(has_text="14 dic").first
+    if "open" not in (g.get_attribute("class") or ""): g.locator(".dayhead").click(); pg.wait_for_timeout(200)
+    check("editar día disponible en la bitácora", g.locator("button:has-text('Editar el día')").count() == 1)
+    check("sin errores", not errs, errs); b.close()
+
 with sync_playwright() as p:
+    t_dias_atrasados(p)
     t_reabrir(p); t_paradas_y_cierre(p); t_paradas_y_cierre(p, v9=True); t_km_en_cadena(p)
 shutil.rmtree(SIM, ignore_errors=True)
 print("\n" + ("TODAS LAS PRUEBAS PASARON" if not FAILS else f"{len(FAILS)} PRUEBA(S) FALLARON: " + ", ".join(FAILS)))

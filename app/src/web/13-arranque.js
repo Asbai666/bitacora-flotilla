@@ -2,7 +2,8 @@
 function checkReminders() {
   if (!cfg.registered) return;
   const now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
-  if (pastDay()) { if (!flow) openFinish(); return; }   // un día anterior quedó abierto: se cierra primero
+  // un día anterior quedó abierto: se ofrece cerrarlo ahora o armarlo completo en Pendientes
+  if (pastDay()) { if (!flow && !$("banners").querySelector('[data-id="pastday"]')) banner("alert", "El " + fechaLarga(day.date) + " quedó abierto", "Ciérralo con el km de llegada o ármalo completo (paradas y asuntos) en Pendientes.", [{ label: "Completar en Pendientes", cls: "primary", run: () => { showTab("pen"); openDayEditor(day.date); } }, { label: "Cerrar ahora", run: () => openFinish() }], "pastday"); return; }
   const work = !!((cfg.workDays >> now.getDay()) & 1);
   if (!work || day.stage === "rest") return;
   if (day.stage === "idle" && !cfg.armed && mins >= cfg.startAt) showAlert("start", "Aún no registras el inicio de día", "Toca Inicio de día y toma la foto del odómetro, o marca el día como descanso.");
@@ -21,15 +22,18 @@ function render() {
   $("btnMySheet").disabled = !cfg.sheetUrl;
   if (day.stage === "idle" && home() && !has(day.entry.de)) { day.entry.de = homeLabel(); day.entry.deC = homeCoords(); }
   const armed = day.stage === "idle" && cfg.armed;
-  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "Grabando"], closed: ["closed", "Día cerrado"], rest: ["rest", "Descanso"] }[day.stage];
+  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "En ruta"], closed: ["closed", "Día cerrado"], rest: ["rest", "Descanso"] }[day.stage];
   $("dayPill").className = "pill " + P[0]; $("dayPill").textContent = P[1];
+  { const [y, m, d] = (day.date || today()).split("-").map(Number); $("hdDate").textContent = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"][new Date(y, m - 1, d).getDay()] + " " + d + " " + MESES[m - 1].slice(0, 3).toLowerCase(); }
   renderHome(); renderToday();
 }
 
 // ---------- pestañas ----------
 function showTab(t) {
   if (t === "eq" && $("t-eq").hidden) t = "hoy";
-  ["hoy", "reg", "eq", "aj"].forEach(k => { $("tab-" + k).hidden = k !== t; $("t-" + k).setAttribute("aria-selected", String(k === t)); });
+  ["hoy", "reg", "pen", "eq", "aj"].forEach(k => { $("tab-" + k).hidden = k !== t; $("t-" + k).setAttribute("aria-selected", String(k === t)); });
+  document.body.classList.toggle("tab-other", t !== "hoy"); dockSpace();
+  if (t === "pen") renderPendientes();
   if (t === "eq") loadTeam();
   save("bitacora-tab", t); window.scrollTo(0, 0);
   if (t === "reg") renderList();

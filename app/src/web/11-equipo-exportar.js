@@ -2,7 +2,7 @@
 function renderTabs() {
   const owner = !!load("bitacora-owner", false) && !!cfg.registered;
   $("t-eq").hidden = !owner;
-  $("tabsNav").style.gridTemplateColumns = "repeat(" + (owner ? 4 : 3) + ",1fr)";
+  $("tabsNav").style.gridTemplateColumns = "repeat(" + (owner ? 5 : 4) + ",1fr)";
 }
 async function loadTeam() {
   const box = $("teamList"); box.textContent = ""; box.appendChild(el("div", "empty", "Leyendo las bitácoras del equipo…"));
@@ -57,6 +57,9 @@ function missingFields(x) {
   return need.filter(k => !v(k));
 }
 let onlyMissing = false;
+const openDays = new Set();
+// el día de hoy en curso se edita desde la pantalla Hoy, no con el editor de día
+const rowsOpenToday = dt => dt === day.date && day.stage === "running";
 function renderList() {
   renderAudit();
   const rows = sheet.rows || [];
@@ -75,23 +78,47 @@ function renderList() {
     if (nAsu) { const f = el("button", "primary small", "Completar " + nAsu + (nAsu === 1 ? " asunto" : " asuntos")); f.onclick = () => openBatchAsuntos("mes"); bar.appendChild(f); }
     list.appendChild(bar);
   }
-  rows.slice().reverse().forEach(x => {
-    const rest = /DESCANSO/i.test(x.asunto), adj = /^AJUSTE/i.test(x.asunto);
-    const miss = missingFields(x);
-    if (onlyMissing && !miss.length) return;
-    const b = el("button", "rec" + (rest ? " restday" : "") + (adj ? " adj" : "") + (miss.length ? " miss" : ""));
-    const t = el("span", "t"); t.append(el("b", "", x.asunto || "Sin asunto"), el("span", "", rest ? "Sin movimiento" : (x.de || "—") + " → " + (x.a || "—")));
-    if (miss.length) t.appendChild(el("span", "falta", "Falta: " + miss.map(k => FLD[k]).join(", ")));
-    else if (rowOpen(x)) t.appendChild(el("span", "encurso", "En curso"));
-    const km = x.kmIni !== "" && x.kmFin !== "" ? fmt(x.kmFin - x.kmIni) + " km" : "abierto";
-    const m = el("span", "m", km);
-    const g = !rest ? rowGps[x.fTras + "|" + x.r] ?? null : null;
-    if (g !== null) { m.appendChild(el("br")); m.appendChild(el("span", "hint", "GPS " + fmt(g, 1))); }
-    if (x.importe) { m.appendChild(el("br")); m.appendChild(el("span", "fuelchip", money(x.importe) + " · " + fmt(x.litros, 1) + " L")); }
-    const d = el("span", "d"); d.appendChild(el("b", "", x.fTras ? x.fTras.slice(8, 10) : "—")); d.append(x.fTras ? MESES[+x.fTras.slice(5, 7) - 1].slice(0, 3) : ""); d.appendChild(el("br")); d.append("f" + x.r);
-    b.append(d, t, m);
-    b.onclick = () => editRow(x);
-    list.appendChild(b);
+  // agrupada por día: encabezado con km y avisos; se abren los días con algo pendiente y el más reciente
+  const byDay = {}; rows.forEach(x => { const k = x.fTras || "sin-fecha"; (byDay[k] = byDay[k] || []).push(x); });
+  const dates = Object.keys(byDay).sort().reverse();
+  dates.forEach((dt, di) => {
+    const rs = byDay[dt].slice().sort((a, b) => a.r - b.r);
+    const misses = rs.filter(x => missingFields(x).length).length;
+    if (onlyMissing && !misses) return;
+    const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
+    const rest = rs.every(isRestRow), carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
+    const g = el("div", "dgroup" + (misses ? " miss" : "") + (rest ? " restday" : ""));
+    const h = el("button", "dayhead");
+    const l = el("span", "dl"); l.append(el("b", "", dt === "sin-fecha" ? "Sin fecha" : fechaDia(dt)), el("span", "hint", rest ? "Descanso" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
+    const r = el("span", "dr"); r.append(el("b", "", rest ? "—" : fmt(km) + " km"));
+    if (misses) r.appendChild(el("span", "badge bad", misses + " incompleto" + (misses === 1 ? "" : "s")));
+    h.append(l, r, el("span", "chev", "›"));
+    const body = el("div", "dbody");
+    const exp = onlyMissing || misses > 0 || open || di === 0 || openDays.has(dt);
+    g.classList.toggle("open", exp);
+    h.onclick = () => { const o = !g.classList.contains("open"); g.classList.toggle("open", o); o ? openDays.add(dt) : openDays.delete(dt); };
+    rs.forEach(x => {
+      const adj = /^AJUSTE/i.test(x.asunto), restR = isRestRow(x);
+      const miss = missingFields(x);
+      if (onlyMissing && !miss.length) return;
+      const b = el("button", "rec" + (restR ? " restday" : "") + (adj ? " adj" : "") + (miss.length ? " miss" : ""));
+      const t = el("span", "t"); t.append(el("b", "", x.asunto || "Sin asunto"), el("span", "", restR ? "Sin movimiento" : (x.a || "—")));
+      if (miss.length) t.appendChild(el("span", "falta", "Falta: " + miss.map(k => FLD[k]).join(", ")));
+      else if (rowOpen(x)) t.appendChild(el("span", "encurso", "En curso"));
+      const kmT = num(x.kmIni) !== null && num(x.kmFin) !== null ? fmt(num(x.kmFin) - num(x.kmIni)) + " km" : "abierto";
+      const m = el("span", "m"); m.append(el("b", "", kmT), el("span", "hint", (num(x.kmFin) ?? num(x.kmIni) ?? "—") + ""));
+      if (x.importe) m.appendChild(el("span", "fuelchip", money(x.importe) + " · " + fmt(x.litros, 1) + " L"));
+      const d = el("span", "d", "f" + x.r);
+      b.append(d, t, m);
+      b.onclick = () => editRow(x);
+      body.appendChild(b);
+    });
+    if (dt !== "sin-fecha") {
+      const tools = el("div", "dtools");
+      if (!carga && !rowsOpenToday(dt)) { const e = el("button", "ghost small", "✎ Editar el día completo"); e.onclick = () => openDayEditor(dt); tools.appendChild(e); }
+      body.appendChild(tools);
+    }
+    g.append(h, body); list.appendChild(g);
   });
   renderDays();
 }

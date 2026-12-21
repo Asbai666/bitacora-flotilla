@@ -1,0 +1,44 @@
+// Hoja simulada mínima para probar Code.gs en Node
+const fs = require('fs');
+function Sheet(rows) { this.d = rows; }
+const blankRow = () => Array(15).fill('');
+Sheet.prototype = {
+  getMaxRows() { return this.d.length; },
+  getRange(a, b, nr, nc) {
+    if (typeof a === 'string') { const m = a.match(/^([A-Z])(\d+)/); return this.getRange(+m[2], m[1].charCodeAt(0) - 64, 1, 1); }
+    const sh = this; nr = nr || 1; nc = nc || 1;
+    const ensure = () => { while (sh.d.length < a + nr - 1) sh.d.push(blankRow()); };
+    return {
+      getValues() { ensure(); return Array.from({ length: nr }, (_, i) => sh.d[a - 1 + i].slice(b - 1, b - 1 + nc)); },
+      setValues(v) { ensure(); v.forEach((row, i) => row.forEach((x, j) => sh.d[a - 1 + i][b - 1 + j] = x)); return this; },
+      setValue(x) { ensure(); sh.d[a - 1][b - 1] = x; return this; },
+      setFormula(f) { ensure(); sh.d[a - 1][b - 1] = f; return this; },
+      clearContent() { ensure(); for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) sh.d[a - 1 + i][b - 1 + j] = ''; return this; },
+      copyTo() {}, merge() {}, setNumberFormat() { return this; }, setNumberFormats() { return this; }
+    };
+  },
+  insertRowsBefore(r, n) { for (let i = 0; i < n; i++) this.d.splice(r - 1, 0, blankRow()); },
+  insertRowBefore(r) { this.insertRowsBefore(r, 1); },
+  insertRowsAfter(r, n) { this.insertRowsBefore(r + 1, n); },
+  deleteRow(r) { this.d.splice(r - 1, 1); },
+  getRowHeight() { return 21; }, setRowHeight() {}, getName() { return 'Bitácora'; }
+};
+function load(rows) {
+  const d = Array.from({ length: 8 }, blankRow);
+  rows.forEach(r => d.push(r));
+  const tot = blankRow(); tot[1] = 'TOTAL'; d.push(tot); d.push(blankRow());
+  const sh = new Sheet(d);
+  const ctx = { console, Date, Math, JSON, String, Number, Array, Object, RegExp, Error, isNaN, parseFloat,
+    SpreadsheetApp: { CopyPasteType: { PASTE_FORMAT: 1 }, flush() {}, getActiveSpreadsheet() { return ss; }, openById() { return ss; } },
+    Utilities: { formatDate: (dt, tz, f) => { const p = n => ('0' + n).slice(-2); return f === 'yyyy-MM' ? dt.getFullYear() + '-' + p(dt.getMonth() + 1) : dt.getFullYear() + '-' + p(dt.getMonth() + 1) + '-' + p(dt.getDate()); } },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 1 } }
+  };
+  const ss = { getSheetByName: () => sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
+  const code = fs.readFileSync(process.argv[2], 'utf8');
+  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_ };');
+  const api = fn(...Object.values(ctx));
+  return { sh, api };
+}
+module.exports = { load };

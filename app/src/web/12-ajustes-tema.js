@@ -138,15 +138,7 @@ $("btnLogout").onclick = () => {
   location.reload();
 };
 
-// ---------- tema: terminal (por defecto) o tablero ámbar ----------
-const routeColor = () => document.body.classList.contains("term") ? "#3dd6ff" : "#ffb020";
-function setTheme(t) {
-  save("bitacora-tema", t);
-  document.body.classList.toggle("term", t !== "dash");
-  $("thTerm").setAttribute("aria-pressed", String(t !== "dash")); $("thDash").setAttribute("aria-pressed", String(t === "dash"));
-  if (routeLine) routeLine.setStyle({ color: routeColor() });
-}
-$("thTerm").onclick = () => setTheme("term");
-$("thDash").onclick = () => setTheme("dash");
-setTheme(load("bitacora-tema", "term"));
+// ---------- diseño 5.0: tablero moderno oscuro ----------
+const routeColor = () => "#4f8cff";
+document.body.classList.remove("term");
 

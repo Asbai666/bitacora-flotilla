@@ -22,6 +22,8 @@ jobs:
           python3 tools/build_web.py --check
           node --check app/src/main/assets/app.js
           cp apps-script/Code.gs /tmp/Code.js && node --check /tmp/Code.js
+      - name: Probar el servicio de Google con una hoja simulada
+        run: node tests/gs/t_saveday.js apps-script/Code.gs
       - name: Instalar navegador de pruebas
         run: |
           pip install playwright
@@ -51,8 +53,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.7.${{ github.run_number }}
-          name: Bitácora Flotilla 4.7 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
-          body: "Bitácora Flotilla 4.7 · por Asbai Jiménez (AJM). Asuntos de un toque, lugares conocidos, completar asuntos en lote, varias paradas en un solo envío, km en cadena, estado del día en Google, paradas cercanas agrupadas, accesos rápidos, resumen y reporte por WhatsApp, recordatorio de factura, respaldo del estado y pruebas automáticas. Requiere Code.gs versión 10."
+          tag_name: v5.0.${{ github.run_number }}
+          name: Bitácora Flotilla 5.0 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
+          body: "Bitácora Flotilla 5.0 · por Asbai Jiménez (AJM). Diseño nuevo (tablero moderno oscuro), pestaña Pendientes con asistente de días atrasados (GPS del teléfono, descanso, captura manual con km repartidos), editor de día completo, bitácora agrupada por día. Requiere Code.gs versión 11."
           files: BitacoraFlotilla.apk
           make_latest: true

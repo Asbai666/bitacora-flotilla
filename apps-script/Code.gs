@@ -46,15 +46,16 @@ function doPost(e) {
       return json_({ ok: false, busy: true, error: 'La bitácora está ocupada guardando otro registro. Intenta de nuevo en unos segundos.' });
     if (req.action === 'register') return json_(register_(req));
     CTX = req.key ? user_(req.key) : null;      // sin clave: apps anteriores del coordinador → bitácora original
-    if (CTX && ['save', 'saveMany', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
+    if (CTX && ['save', 'saveMany', 'saveDay', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
     switch (req.action) {
-      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 10, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
+      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 11, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
       case 'insert': return json_(insert_(req));
       case 'team':   return json_(team_());
       case 'xlsx':   return json_(xlsx_(req));
       case 'carga':  return json_(carga_(req));
       case 'read':   { const fx = maybeFixEvidence_(); const r = read_(); if (fx && fx.moved) r.evidenceFixed = fx; r.state = state_({}).state; return json_(r); }
       case 'saveMany': return json_(saveMany_(req));
+      case 'saveDay': return json_(saveDay_(req));
       case 'state':  return json_(state_(req));
       case 'save':   return json_(save_(req));
       case 'rest':   return json_(rest_(req));
@@ -263,6 +264,60 @@ function saveMany_(req) {
   SpreadsheetApp.flush();
   const warn = rows.length ? continuity_(sh, rows[rows.length - 1]) : null;
   return { ok: true, rows: rows, warn: warn, archived: archived && archived !== true ? archived : null };
+}
+
+// Día completo en su lugar (v11): para días atrasados. Las filas se escriben en orden de fecha, aunque ya
+// haya días posteriores capturados: se insertan después del último registro con fecha anterior o igual.
+// Con replace:true primero se quitan las filas que ya tenga ese día (si alguna trae una carga, no se toca nada).
+function isoAny_(v) {
+  if (v instanceof Date && !isNaN(v)) return iso_(v);
+  const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : String(v || '').slice(0, 10);
+}
+function saveDay_(req) {
+  const sh = sh_(), date = String(req.date || ''), entries = req.entries || [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Fecha no válida');
+  const mes = sheetMonth_(sh);
+  if (mes && mes !== date.slice(0, 7)) throw new Error('El ' + date + ' es de otro mes; esta hoja es de ' + mes + '.');
+  entries.forEach(e => { e.fTras = date; validate_(e); });
+  const F = CONFIG.FIRST_ROW;
+  const read = () => sh.getRange(F, 1, lastRow_(sh) - F + 1, 15).getValues();
+  let data = read();
+  // 1) quitar las filas que ya tenga ese día
+  if (req.replace) {
+    const mine = [];
+    data.forEach((r, i) => { if (rowFilled_(r) && isoAny_(r[5]) === date) mine.push(i); });
+    if (mine.some(i => [0, 1, 2, 3, 4].some(c => !blank_(data[i][c])))) throw new Error('Ese día tiene una carga de combustible: corrígelo fila por fila desde la bitácora.');
+    mine.reverse().forEach(i => del_({ row: F + i }));
+    data = read();
+  }
+  if (!entries.length) { fixTotals_(sh); return { ok: true, rows: [] }; }
+  // 2) lugar: después del último registro con fecha <= date
+  let after = -1, lastFilled = -1;
+  data.forEach((r, i) => { if (!rowFilled_(r)) return; lastFilled = i; const d = isoAny_(r[5] || r[1]); if (d && d <= date) after = i; });
+  const n = entries.length, rows = [];
+  if (after === lastFilled) {
+    for (let k = 0; k < n; k++) { const r = pickRow_(sh, null); writeRow_(sh, r, entries[k]); rows.push(r); }
+  } else {
+    const at = F + after + 1;                     // primera fila nueva
+    sh.insertRowsBefore(at, n);
+    const model = sh.getRange(at + n, 1, 1, 15);
+    for (let k = 0; k < n; k++) {
+      model.copyTo(sh.getRange(at + k, 1, 1, 15), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+      try { sh.getRange(at + k, 10, 1, 2).merge(); } catch (x) {}
+      writeRow_(sh, at + k, entries[k]); rows.push(at + k);
+    }
+    // se quitan filas vacías antes de TOTAL para que la hoja no crezca sin necesidad
+    let tot = totalsRow_(sh), quitar = n;
+    while (quitar > 0 && tot - 1 > F + lastFilled + n) {
+      const rr = sh.getRange(tot - 1, 1, 1, 15).getValues()[0];
+      if (rowFilled_(rr)) break;
+      sh.deleteRow(tot - 1); tot--; quitar--;
+    }
+  }
+  fixTotals_(sh);
+  SpreadsheetApp.flush();
+  return { ok: true, rows: rows, shifted: after !== lastFilled };
 }
 
 // Estado del día guardado en Google (v10): si el teléfono pierde sus datos o se reabre un día, la app sabe
@@ -822,5 +877,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v10 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v11 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.

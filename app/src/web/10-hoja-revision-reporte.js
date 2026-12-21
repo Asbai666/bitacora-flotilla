@@ -15,7 +15,7 @@ async function loadSheet() {
   $("plate").hidden = !h.placas; $("plate").textContent = h.placas || "";
   $("who").textContent = [h.mes, h.usuario].filter(Boolean).join(" · ") || cfg.name;
   syncDayFromSheet();
-  renderList(); renderToday(); renderExport();
+  renderList(); renderToday(); renderExport(); renderPendientes();
   remindFactura();
 }
 
@@ -187,7 +187,6 @@ async function insertAdjust(x, a, b, prev) {
 function renderAudit() {
   const box = $("audit"); if (!box) return;
   const issues = sheet.loaded ? audit(sheet.rows || []) : [];
-  $("t-reg").classList.toggle("alertdot", issues.some(i => i.kind === "bad"));
   box.textContent = "";
   const head = el("div", "row2"); head.append(el("h3", "", "Revisar bitácora"), el("span", "hint", sheet.loaded ? (issues.length ? issues.length + (issues.length === 1 ? " detalle" : " detalles") : "todo cuadra ✓") : ""));
   box.appendChild(head);
