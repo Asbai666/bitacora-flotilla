@@ -130,8 +130,8 @@ def t_km_en_cadena(p):
     check("reporte del mes", "Km por día".upper() in pg.inner_text("#sheet").upper())
     check("sin errores", not errs, errs); b.close()
 
-def t_dias_atrasados(p):
-    print("Días atrasados (asistente)")
+def t_dias_atrasados(p, v10=False):
+    print("Días atrasados (asistente)" + (" con el servicio v10" if v10 else ""))
     Z = lambda d: "2026-12-%02d" % d
     H = "Domicilio particular · Casa"
     rows = [R(9, Z(14), 59194, 59282, "Auditorías a cuadrilla", H, "Salitrillo", aC="19.832506, -99.212260"),
@@ -143,6 +143,7 @@ def t_dias_atrasados(p):
                                          dict(start=t0 + 9000e3, end=t0 + 9600e3, lat=19.64691, lon=-99.118062, address="Casa", open=False, minutes=10)],
                     "kmAt": [[t0 + 3600e3, 30], [t0 + 9000e3, 40]]}}
     b, pg, errs = open_app(p, rows, {"tracking": False, "days": days}, now=datetime.datetime(2026, 12, 21, 9, 0))
+    if v10: pg.evaluate("const c=Android.call; Android.call=(id,a,j)=>{ if(a==='saveDay'){ __S.calls[a]=(__S.calls[a]||0)+1; setTimeout(()=>__cb(id,JSON.stringify({ok:false,error:'Acción desconocida: '+a})),20); return;} c(id,a,j); }")
     pg.click("#t-pen"); pg.wait_for_timeout(500)
     items = pg.locator(".dayitem").all_inner_texts()
     check("16, 17 y 18 en pendientes", any("16 dic" in x for x in items) and any("17 dic" in x for x in items) and any("18 dic" in x and "abierto" in x for x in items), items)
@@ -176,7 +177,7 @@ def t_dias_atrasados(p):
     check("sin errores", not errs, errs); b.close()
 
 with sync_playwright() as p:
-    t_dias_atrasados(p)
+    t_dias_atrasados(p); t_dias_atrasados(p, v10=True)
     t_reabrir(p); t_paradas_y_cierre(p); t_paradas_y_cierre(p, v9=True); t_km_en_cadena(p)
 shutil.rmtree(SIM, ignore_errors=True)
 print("\n" + ("TODAS LAS PRUEBAS PASARON" if not FAILS else f"{len(FAILS)} PRUEBA(S) FALLARON: " + ", ".join(FAILS)))

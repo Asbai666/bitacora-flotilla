@@ -60,7 +60,7 @@ function renderPendientes() {
       for (let i = 0; i < quiet.length; i++) {
         b.textContent = "Guardando " + (i + 1) + " de " + quiet.length + "…";
         const o = quiet[i], km = String(o.prevEnd);
-        const r = await rawCall("saveDay", { date: o.date, replace: false, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
+        const r = await saveDayCompat({ date: o.date, replace: false, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
         if (!r.ok) { banner("bad", "Se detuvo en " + fechaDia(o.date), saveDayErr(r.error), null, "pend"); break; }
       }
       banner("ok", "Días marcados como descanso", quiet.map(o => fechaDia(o.date)).join(", "), null, "pend");
@@ -99,12 +99,39 @@ function renderPendientes() {
 async function saveRestDay(o, btn) {
   if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
   const km = o.prevEnd !== null ? String(o.prevEnd) : "";
-  const r = await rawCall("saveDay", { date: o.date, replace: o.rows.length > 0, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
+  const r = await saveDayCompat({ date: o.date, replace: o.rows.length > 0, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
   if (!r.ok) { banner("bad", "No se guardó el descanso", saveDayErr(r.error), null, "pend"); if (btn) { btn.disabled = false; btn.textContent = "Fue descanso"; } return; }
   banner("ok", fechaDia(o.date) + " quedó como descanso", "Km " + (km || "—") + " sin movimiento.", null, "pend");
   afterDaySaved(o.date);
 }
-const saveDayErr = e => /versi[oó]n anterior|desconocida/i.test(e || "") ? "Esta función necesita el servicio de Google versión 11. Actualiza el Code.gs (Implementar → Nueva versión) y vuelve a intentar." : e;
+// Guarda un día completo. Con el servicio v11 es una sola llamada (saveDay). Con un servicio anterior se hace
+// con las acciones que ya existen: borrar las filas de ese día e insertar las nuevas antes del primer día posterior
+// (o al final si no hay días posteriores). Así no hace falta actualizar el Code.gs.
+async function saveDayCompat(p) {
+  const entries = (p.entries || []).map(e => Object.assign({}, e, { fTras: p.date }));
+  const r = await rawCall("saveDay", Object.assign({}, p, { entries }));
+  if (r.ok || !/versi[oó]n anterior|desconocida/i.test(r.error || "")) return r;
+  await loadSheet();
+  if (p.replace) {
+    const mine = (sheet.rows || []).filter(x => x.fTras === p.date).sort((a, b) => b.r - a.r);
+    if (mine.some(x => +x.importe > 0 || +x.litros > 0)) return { ok: false, error: "Ese día tiene una carga de combustible: corrígelo fila por fila desde la bitácora." };
+    for (const x of mine) { const d = await call("delete", { row: x.r }); if (!d.ok) return d; }
+    if (mine.length) await loadSheet();
+  }
+  const next = (sheet.rows || []).filter(x => x.fTras && x.fTras > p.date).sort((a, b) => a.r - b.r)[0];
+  const rows = [];
+  if (!next) {
+    try { rows.push(...await saveRows(entries.map(e => ({ row: null, entry: e })))); } catch (e) { return { ok: false, error: e.message }; }
+    return { ok: true, rows, shifted: false };
+  }
+  for (let k = 0; k < entries.length; k++) {
+    const ins = await call("insert", { before: next.r + k, entry: entries[k] });
+    if (!ins.ok) return Object.assign(ins, { error: (ins.error || "") + (k ? " (se guardaron " + k + " de " + entries.length + " filas)" : "") });
+    rows.push(ins.row);
+  }
+  return { ok: true, rows, shifted: true };
+}
+const saveDayErr = e => e;
 function afterDaySaved(date) {
   // si la app seguía con ese día abierto (pasado), se suelta para empezar el de hoy
   if (day.date === date && date !== today()) { if (trackInfo().active) { A.stopTracking(); trackDirty(); } day = freshDay(); persist(); }
@@ -223,7 +250,7 @@ function openDayEditor(date) {
       const entries = []; let de = plan.de || homeLabel(), deC = plan.deC || ""; prev = k0;
       legs.forEach(l => { entries.push({ kmIni: String(prev), kmFin: String(l.km), asunto: l.home ? "Regreso a domicilio" : l.asunto.trim(), de, deC, a: l.home ? homeLabel() : l.a.trim(), aC: l.aC || "" }); prev = l.km; de = entries[entries.length - 1].a; deC = l.aC || ""; });
       ok.disabled = true; ok.textContent = "Guardando " + entries.length + " filas…";
-      const r = await rawCall("saveDay", { date, entries, replace: (sheet.rows || []).some(x => x.fTras === date) });
+      const r = await saveDayCompat({ date, entries, replace: (sheet.rows || []).some(x => x.fTras === date) });
       if (!r.ok) { failMsg(err, saveDayErr(r.error)); ok.disabled = false; ok.textContent = "Reintentar"; return; }
       entries.forEach(e => { rememberAsunto(e.asunto); learnPlace(e.aC, e.a, e.asunto); });
       closeModal();

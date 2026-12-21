@@ -20,7 +20,8 @@ const server=(a,p)=>{
    S.rows.splice(at,0,...nuevos); S.rows.forEach((y,i)=>y.r=9+i); keep();
    return {ok:true,rows:nuevos.map(y=>y.r),shifted:at<S.rows.length-nuevos.length};
  }
- if(a==="delete"){ S.rows=S.rows.filter(y=>y.r!==p.row); keep(); return {ok:true}; }
+ if(a==="insert"){ S.rows.sort((x,y)=>x.r-y.r); const e=p.entry; const at=S.rows.findIndex(y=>y.r>=p.before); const x={fTras:e.fTras,kmIni:e.kmIni===""?"":+e.kmIni,kmFin:e.kmFin===""?"":+e.kmFin,asunto:e.asunto||"",de:e.de||"",deC:e.deC||"",a:e.a||"",aC:e.aC||"",factura:"",fCarga:"",importe:"",litros:"",ticket:""}; S.rows.splice(at<0?S.rows.length:at,0,x); S.rows.forEach((y,i)=>y.r=9+i); keep(); return {ok:true,row:x.r,shifted:true}; }
+ if(a==="delete"){ S.rows=S.rows.filter(y=>y.r!==p.row); S.rows.sort((x,y)=>x.r-y.r).forEach((y,i)=>y.r=9+i); keep(); return {ok:true,shifted:true}; }
  if(a==="rest"){ const r=9+S.rows.length; S.rows.push({r,fTras:p.date,kmIni:p.km,kmFin:p.km,asunto:"DÍA DE DESCANSO",de:"",deC:"",a:"",aC:""}); keep(); return {ok:true,row:r}; }
  return {ok:true};
 };
