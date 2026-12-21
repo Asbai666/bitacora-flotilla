@@ -57,11 +57,53 @@ function missingFields(x) {
   return need.filter(k => !v(k));
 }
 let onlyMissing = false;
+
+// ---------- calendario del mes ----------
+// Cuadrícula Lun–Dom: cada día muestra sus km y un color según su estado. Al tocar un día con registros
+// se abre ese día en la agenda de abajo; un día sin registro abre el editor de día completo.
+function renderCalendar() {
+  const box = $("cal"); if (!box) return;
+  const rows = sheet.rows || [];
+  const month = ((rows.find(x => x.fTras) || {}).fTras || today()).slice(0, 7);
+  const [y, m] = month.split("-").map(Number), nDays = new Date(y, m, 0).getDate();
+  const pend = {}; backlog().forEach(o => { pend[o.date] = o.kind; });
+  box.textContent = "";
+  const hd = el("div", "sechead"); hd.append(el("h3", "", MESES[m - 1] + " " + y), el("span", "hint", "toca un día")); box.appendChild(hd);
+  const g = el("div", "calgrid");
+  ["L", "M", "M", "J", "V", "S", "D"].forEach(d => g.appendChild(el("span", "cdow", d)));
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  for (let i = 0; i < lead; i++) g.appendChild(el("span", "cblank"));
+  for (let d = 1; d <= nDays; d++) {
+    const iso = month + "-" + String(d).padStart(2, "0");
+    const rs = rows.filter(x => x.fTras === iso);
+    const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
+    let st = "";
+    if (rs.length && rs.every(isRestRow)) st = "rest";
+    else if (pend[iso] === "open") st = "open";
+    else if (rs.length) st = rs.some(x => missingFields(x).length) ? "miss" : "done";
+    else if (pend[iso] === "missing") st = "none";
+    else if (iso > today()) st = "future";
+    const c = el("button", "cday " + st + (iso === today() ? " hoy" : ""));
+    c.append(el("b", "", String(d)), el("span", "ckm", st === "rest" ? "desc." : km ? fmt(km) : st === "none" ? "falta" : ""));
+    if (rs.some(x => +x.importe > 0)) c.appendChild(el("i", "cfuel", "⛽"));
+    c.onclick = () => {
+      if (iso > today()) return;
+      if (!rs.length) { openDayEditor(iso); return; }
+      const grp = $("dg-" + iso); if (!grp) { onlyMissing = false; renderList(); }
+      const g2 = $("dg-" + iso); if (g2) { g2.classList.add("open"); openDays.add(iso); g2.scrollIntoView({ behavior: "smooth", block: "start" }); g2.classList.add("flash"); setTimeout(() => g2.classList.remove("flash"), 1200); }
+    };
+    g.appendChild(c);
+  }
+  box.appendChild(g);
+  const lg = el("div", "clegend");
+  [["done", "completo"], ["miss", "incompleto"], ["open", "abierto"], ["none", "sin registro"], ["rest", "descanso"]].forEach(([k, t]) => { const s = el("span"); s.append(el("i", "dot " + k), t); lg.appendChild(s); });
+  box.appendChild(lg);
+}
 const openDays = new Set();
 // el día de hoy en curso se edita desde la pantalla Hoy, no con el editor de día
 const rowsOpenToday = dt => dt === day.date && day.stage === "running";
 function renderList() {
-  renderAudit();
+  renderAudit(); renderCalendar();
   const rows = sheet.rows || [];
   $("capacity").textContent = rows.length + " registros";
   const ms = monthStats();
@@ -87,9 +129,14 @@ function renderList() {
     if (onlyMissing && !misses) return;
     const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
     const rest = rs.every(isRestRow), carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
-    const g = el("div", "dgroup" + (misses ? " miss" : "") + (rest ? " restday" : ""));
+    const g = el("div", "dgroup" + (misses ? " miss" : "") + (rest ? " restday" : "")); g.id = "dg-" + dt;
     const h = el("button", "dayhead");
-    const l = el("span", "dl"); l.append(el("b", "", dt === "sin-fecha" ? "Sin fecha" : fechaDia(dt)), el("span", "hint", rest ? "Descanso" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
+    // bloque de fecha estilo agenda: número grande, día de la semana y mes
+    const db = el("span", "datebox" + (dt === today() ? " hoy" : ""));
+    if (dt !== "sin-fecha") { const [yy, mm, dd] = dt.split("-").map(Number); db.append(el("small", "", DOW[new Date(yy, mm - 1, dd).getDay()]), el("b", "", String(dd)), el("small", "", MESES[mm - 1].slice(0, 3))); }
+    const first = rs.find(x => x.a && !isHomeText(x.a));
+    const l = el("span", "dl"); l.append(el("b", "", rest ? "Día de descanso" : dt === "sin-fecha" ? "Sin fecha" : (first ? first.a : "Recorrido")), el("span", "hint", rest ? "Sin movimiento" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
+    h.appendChild(db);
     const r = el("span", "dr"); r.append(el("b", "", rest ? "—" : fmt(km) + " km"));
     if (misses) r.appendChild(el("span", "badge bad", misses + " incompleto" + (misses === 1 ? "" : "s")));
     h.append(l, r, el("span", "chev", "›"));

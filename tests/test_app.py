@@ -171,9 +171,14 @@ def t_dias_atrasados(p, v10=False):
     check("19 guardado con el GPS", [(a, b) for a, b, _ in d19] == [(59490, 59520), (59520, 59530)], d19)
     # editar un día completo desde la bitácora (el 14)
     pg.click("#t-reg"); pg.wait_for_timeout(400)
-    g = pg.locator(".dgroup").filter(has_text="14 dic").first
+    g = pg.locator("#dg-" + Z(14))
     if "open" not in (g.get_attribute("class") or ""): g.locator(".dayhead").click(); pg.wait_for_timeout(200)
     check("editar día disponible en la bitácora", g.locator("button:has-text('Editar el día')").count() == 1)
+    cal = pg.locator("#cal .cday")
+    check("calendario de 31 días", cal.count() == 31, cal.count())
+    check("colores del calendario", "rest" in cal.nth(15).get_attribute("class") and "done" in cal.nth(18).get_attribute("class") and "none" in cal.nth(16).get_attribute("class"), [cal.nth(i).get_attribute("class") for i in (15, 16, 18)])
+    cal.nth(16).click(); pg.wait_for_timeout(400)
+    check("tocar un día sin registro abre el editor", pg.is_visible("#sheet") and "17 dic" in pg.inner_text("#sheet h2"))
     check("sin errores", not errs, errs); b.close()
 
 with sync_playwright() as p:
