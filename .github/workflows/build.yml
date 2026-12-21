@@ -53,8 +53,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.0.${{ github.run_number }}
-          name: Bitácora Flotilla 5.0 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
-          body: "Bitácora Flotilla 5.0 · por Asbai Jiménez (AJM). Diseño nuevo (tablero moderno oscuro), calendario y agenda en la Bitácora, pestaña Pendientes con asistente de días atrasados (GPS del teléfono, descanso, captura manual con km repartidos), editor de día completo, bitácora agrupada por día. Funciona con el servicio de Google que ya tienes (v9 en adelante); con la v11 es más rápido."
+          tag_name: v5.1.${{ github.run_number }}
+          name: Bitácora Flotilla 5.1 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
+          body: "Bitácora Flotilla 5.1 · por Asbai Jiménez (AJM). Diseño nuevo (tablero moderno oscuro), calendario y agenda en la Bitácora, días atrasados con la Cronología de Google Maps, pestaña Pendientes con asistente de días atrasados (GPS del teléfono, descanso, captura manual con km repartidos), editor de día completo, bitácora agrupada por día. Funciona con el servicio de Google que ya tienes (v9 en adelante); con la v11 es más rápido."
           files: BitacoraFlotilla.apk
           make_latest: true

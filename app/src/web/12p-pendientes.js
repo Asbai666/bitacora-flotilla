@@ -15,6 +15,42 @@ function dayBounds(date) {
   if (prevEnd === null) { const first = rows.find(x => x.fTras === date && num(x.kmIni) !== null); if (first) prevEnd = num(first.kmIni); }
   return { prevEnd, nextStart, gap: prevEnd !== null && nextStart !== null ? nextStart - prevEnd : null };
 }
+// ---------- Cronología de Google Maps ----------
+// Se importa el archivo exportado (Timeline.json) y se guardan solo las visitas y traslados de los últimos meses.
+// Con eso se arman los días atrasados con los lugares y distancias reales por donde anduviste.
+const TLKEY = "bitacora-cronologia";
+const dloc = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+let _tl = null;
+const tlSegs = () => _tl || (_tl = load(TLKEY, { segs: [] }).segs.map(x => Object.assign({}, x, { S: Date.parse(x.s), E: Date.parse(x.e) })).filter(x => !isNaN(x.S)).sort((a, b) => a.S - b.S));
+const isHomeVisit = v => /HOME/i.test(v.sem || "") || (home() && metersBetween(home(), v) <= 300);
+function tlDay(date) {
+  const segs = tlSegs(); if (!segs.length) return null;
+  const vis = segs.filter(x => x.t === "v" && (dloc(x.S) === date || dloc(x.E) === date) && (x.E - x.S >= 5 * 60000 || /HOME|WORK/i.test(x.sem || "")));
+  const acts = segs.filter(x => x.t === "a" && dloc(x.S) === date);
+  if (!vis.length && !acts.length) return null;
+  const merged = [];   // visitas seguidas en el mismo lugar cuentan como una
+  vis.forEach(v => { const p = merged[merged.length - 1]; if (p && metersBetween(p, v) <= 150) p.E = Math.max(p.E, v.E); else merged.push(Object.assign({}, v)); });
+  const H = home(); let prev = merged.length && isHomeVisit(merged[0]) ? merged.shift() : (H ? { lat: H.lat, lon: H.lon, E: acts.length ? acts[0].S : 0 } : null);
+  const legs = []; let total = 0;
+  const dist = (a, b) => { const m = acts.filter(x => x.S >= (a.E || 0) - 120000 && x.E <= (b.S || Infinity) + 120000).reduce((s, x) => s + (+x.m || 0), 0); return m > 0 ? m : (a && b ? metersBetween(a, b) * 1.25 : 0); };
+  merged.forEach(v => { const m = prev ? dist(prev, v) : 0; total += m; legs.push(Object.assign({}, v, { distM: m, home: isHomeVisit(v) })); prev = v; });
+  if (H && prev && !isHomeVisit(prev)) { const hv = { lat: H.lat, lon: H.lon, S: Infinity }; const m = dist(prev, hv); total += m; legs.push({ lat: H.lat, lon: H.lon, S: null, distM: m, home: true }); }
+  legs.forEach((l, i) => { if (l.home && i < legs.length - 1) l.home = false; });
+  return { legs, km: total / 1000, stops: legs.filter(l => !l.home).length };
+}
+function tlSummary(date) { const d = tlDay(date); return d && (d.km > 0.5 || d.stops) ? { km: d.km, stops: d.stops } : null; }
+async function importTimeline() {
+  const r = await nat("pickTimeline");
+  if (r.cancelled) return;
+  if (!r.ok) { banner("bad", "No se importó la Cronología", r.error, null, "tl"); return; }
+  const segs = (r.segments || []).filter(x => x.t === "v" || x.t === "a");
+  if (!segs.length) { banner("alert", "El archivo no trae recorridos recientes", "Revisa que sea el archivo exportado de la Cronología (Timeline.json) y que tenga los últimos meses.", null, "tl"); return; }
+  save(TLKEY, { at: Date.now(), segs }); _tl = null;
+  const days = new Set(segs.map(x => dloc(Date.parse(x.s))));
+  banner("ok", "Cronología importada", days.size + " días con lugares y traslados. Los días atrasados ya se pueden armar con ella.", null, "tl");
+  renderPendientes(); renderList();
+}
+
 function gpsDays(month) { try { return JSON.parse(A.monthDays(month)).filter(d => d.km > 0.5 || d.stops > 0); } catch (e) { return []; } }
 function backlog() {
   if (!sheet.loaded) return [];
@@ -29,8 +65,9 @@ function backlog() {
     const mine = rows.filter(x => x.fTras === iso);
     const open = mine.filter(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
     if (mine.length && !open.length) continue;
-    if (!mine.length && !isWorkday(iso) && !gps[iso]) continue;
-    out.push(Object.assign({ date: iso, kind: mine.length ? "open" : "missing", rows: mine, gps: gps[iso] || null }, dayBounds(iso)));
+    const tl = gps[iso] ? null : tlSummary(iso);
+    if (!mine.length && !isWorkday(iso) && !gps[iso] && !tl) continue;
+    out.push(Object.assign({ date: iso, kind: mine.length ? "open" : "missing", rows: mine, gps: gps[iso] || null, tl }, dayBounds(iso)));
   }
   // el día que la app tiene abierto de una fecha pasada también es pendiente
   if (pastDay() && !out.some(o => o.date === day.date)) out.push(Object.assign({ date: day.date, kind: "open", rows: rows.filter(x => x.fTras === day.date), gps: null }, dayBounds(day.date)));
@@ -46,12 +83,16 @@ function renderPendientes() {
   const tb = $("t-pen"); tb.classList.toggle("alertdot", total > 0); tb.dataset.n = total > 9 ? "9+" : total || "";
   $("penCount").textContent = sheet.loaded ? (total ? total + (total === 1 ? " pendiente" : " pendientes") : "Todo al día ✓") : "";
   box.textContent = "";
+  const tlc = el("div", "note tlcard"), meta = load(TLKEY, null);
+  tlc.append(el("b", "", "Cronología de Google Maps"), el("div", "hint", meta && meta.segs ? "Importada el " + new Date(meta.at).toLocaleDateString("es-MX", { day: "numeric", month: "short" }) + " · " + new Set(meta.segs.map(x => dloc(Date.parse(x.s)))).size + " días. Vuelve a importarla para traer días nuevos." : "Arma los días atrasados con los lugares y km reales de tu Cronología. En el teléfono: Ajustes → Ubicación → Servicios de ubicación → Cronología → Exportar datos de Cronología, y aquí elige el archivo Timeline.json."));
+  const tb2 = el("button", meta && meta.segs ? "ghost small" : "primary small", meta && meta.segs ? "Importar de nuevo" : "Importar Cronología"); tb2.onclick = () => importTimeline(); tlc.appendChild(tb2);
+  box.appendChild(tlc);
   const h = el("div", "sechead"); h.append(el("h3", "", "Días atrasados"), el("span", "hint", items.length ? items.length + (items.length === 1 ? " día" : " días") : "ninguno"));
   box.appendChild(h);
   if (!sheet.loaded) { box.appendChild(el("div", "hint", "Se revisa al leer la hoja.")); }
   else if (!items.length) box.appendChild(el("div", "okline", "Todos los días hasta ayer tienen registro."));
   // varios días seguidos sin movimiento de odómetro: se marcan todos como descanso de una vez
-  const quiet = items.filter(o => o.kind === "missing" && o.gap === 0 && !o.gps);
+  const quiet = items.filter(o => o.kind === "missing" && o.gap === 0 && !o.gps && !(o.tl && o.tl.km > 1));
   if (quiet.length > 1) {
     const q = el("div", "note"); q.appendChild(el("div", "", quiet.length + " días no tienen km entre el anterior y el siguiente: " + quiet.map(o => fechaDia(o.date)).join(", ") + "."));
     const b = el("button", "primary small", "Marcar los " + quiet.length + " como descanso");
@@ -79,12 +120,13 @@ function renderPendientes() {
     else if (o.gap < 0) info = "El día siguiente empieza " + fmt(-o.gap) + " km antes de donde terminó el anterior: revisa esos km.";
     else info = "Último km conocido: " + (o.prevEnd !== null ? fmt(o.prevEnd) : "—") + ".";
     if (o.gps) info += " El teléfono grabó " + fmt(o.gps.km, 1) + " km y " + o.gps.stops + (o.gps.stops === 1 ? " parada" : " paradas") + " ese día.";
+    else if (o.tl) info += " La Cronología de Google Maps tiene " + fmt(o.tl.km, 1) + " km y " + o.tl.stops + (o.tl.stops === 1 ? " lugar" : " lugares") + " ese día.";
     c.appendChild(el("div", "hint", info));
     const acts = el("div", "actions");
-    const cap = el("button", "primary small", o.gps ? "Armar con el GPS" : o.kind === "open" ? "Completar el día" : "Capturar recorrido");
+    const cap = el("button", "primary small", o.gps ? "Armar con el GPS" : o.tl ? "Armar con la Cronología" : o.kind === "open" ? "Completar el día" : "Capturar recorrido");
     cap.onclick = () => openDayEditor(o.date);
     acts.appendChild(cap);
-    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps) { const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r); }
+    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps && !(o.tl && o.tl.km > 1)) { const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r); }
     c.appendChild(acts); box.appendChild(c);
   });
   // asuntos vacíos
@@ -145,13 +187,15 @@ function afterDaySaved(date) {
 function dayLegs(date, b) {
   const rows = (sheet.rows || []).filter(x => x.fTras === date && !isRestRow(x)).sort((a, c) => a.r - c.r);
   const H = home(), hc = H ? homeCoords() : "";
-  if (rows.length) {
+  const stub = rows.length === 1 && num(rows[0].kmFin) === null;   // solo quedó el tramo abierto de la salida
+  if (rows.length && !stub) {
     const legs = rows.map(x => ({ a: x.a || "", aC: x.aC || "", asunto: x.asunto || "", km: num(x.kmFin), home: isHomeText(x.a) || /regreso a domicilio/i.test(x.asunto || "") }));
     legs.forEach((l, i) => { if (l.home && i < legs.length - 1) l.home = false; });   // solo la última es el regreso
     if (!legs[legs.length - 1].home) legs.push({ a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.nextStart, home: true, est: b.nextStart !== null });
     return { src: "hoja", legs, kmIni: num(rows[0].kmIni) ?? b.prevEnd, de: rows[0].de || homeLabel(), deC: rows[0].deC || hc };
   }
   let t = null; try { t = JSON.parse(A.track(date)); } catch (e) {}
+  if (stub && t && (t.stops || []).length) b = Object.assign({}, b, { prevEnd: num(rows[0].kmIni) ?? b.prevEnd });
   const legs = [];
   if (t && (t.stops || []).length) {
     const base = b.prevEnd ?? 0; let lastHome = false;
@@ -165,6 +209,22 @@ function dayLegs(date, b) {
     if (!lastHome) legs.push({ a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.prevEnd !== null ? Math.round(base + (t.km || 0)) : null, est: true, home: true });
     return { src: "gps", legs, kmIni: b.prevEnd, de: homeLabel(), deC: hc, gpsKm: t.km };
   }
+  const td = tlDay(date);
+  if (td && td.legs.length) {
+    const k0 = stub ? num(rows[0].kmIni) ?? b.prevEnd : b.prevEnd;
+    const tot = td.km, gap = b.nextStart !== null && k0 !== null ? b.nextStart - k0 : null;
+    const f = gap > 0 && tot > 0 ? gap / tot : 1;   // el odómetro manda: las distancias de la Cronología se ajustan a los km reales
+    let acc = 0;
+    const legs = td.legs.map(l => {
+      acc += l.distM / 1000;
+      const kp = knownPlace({ lat: l.lat, lon: l.lon });
+      const nm = l.name || l.addr || (kp && kp.a && !/^-?\d/.test(kp.a) ? kp.a : "");
+      return { a: l.home ? homeLabel() : nm, aC: l.home ? hc : coordStr(l.lat, l.lon), lat: l.lat, lon: l.lon, asunto: l.home ? "Regreso a domicilio" : kp ? kp.asunto : "", km: k0 !== null ? Math.round(k0 + acc * f) : null, est: true, time: l.S && isFinite(l.S) ? l.S : null, home: l.home, geo: !l.home && !nm };
+    });
+    if (gap > 0 && legs.length) legs[legs.length - 1].km = b.nextStart;
+    return { src: "cronologia", legs, kmIni: k0, de: stub ? rows[0].de : homeLabel(), deC: stub ? rows[0].deC : hc, tlKm: tot };
+  }
+  if (stub) return { src: "hoja", legs: [{ a: "", aC: "", asunto: "", km: null }, { a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.nextStart, home: true, est: b.nextStart !== null }], kmIni: num(rows[0].kmIni), de: rows[0].de || homeLabel(), deC: rows[0].deC || hc };
   return { src: "nuevo", legs: [{ a: "", aC: "", asunto: "", km: null }, { a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.nextStart, home: true }], kmIni: b.prevEnd, de: homeLabel(), deC: hc };
 }
 
@@ -175,7 +235,7 @@ function openDayEditor(date) {
   const legs = plan.legs.map(l => Object.assign({}, l));
   openModal(sh => {
     sh.append(el("h2", "", fechaDia(date)),
-      el("p", "hint", plan.src === "gps" ? "Armado con el GPS del teléfono: " + legs.length + " paradas, " + fmt(plan.gpsKm || 0, 1) + " km. Revisa lugares, asuntos y km." : plan.src === "hoja" ? "Lo que ya hay en la hoja para ese día. Corrige y completa." : "Agrega cada parada con su asunto y el km al llegar."));
+      el("p", "hint", plan.src === "cronologia" ? "Armado con tu Cronología de Google Maps: " + legs.filter(l => !l.home).length + " lugares, " + fmt(plan.tlKm || 0, 1) + " km. Los km se ajustan al odómetro; escribe los asuntos." : plan.src === "gps" ? "Armado con el GPS del teléfono: " + legs.length + " paradas, " + fmt(plan.gpsKm || 0, 1) + " km. Revisa lugares, asuntos y km." : plan.src === "hoja" ? "Lo que ya hay en la hoja para ese día. Corrige y completa." : "Agrega cada parada con su asunto y el km al llegar."));
     const kmRow = el("div", "grid");
     const lIni = el("label", "", "Km al salir"); const iIni = el("input"); iIni.className = "num"; iIni.inputMode = "numeric"; iIni.value = plan.kmIni ?? ""; lIni.appendChild(iIni);
     const lFin = el("label", "", "Km al regresar"); const iFin = el("input"); iFin.className = "num"; iFin.inputMode = "numeric"; lFin.appendChild(iFin);
@@ -231,6 +291,14 @@ function openDayEditor(date) {
       draw(); banner("ok", "Km repartidos", allC ? "Según la distancia entre los lugares. Revísalos." : "En partes iguales. Corrígelos si sabes los km reales.", null, "spread");
     };
     draw();
+    // lugares de la Cronología sin nombre: se busca la dirección y se pone en el campo
+    (async () => {
+      for (const l of legs) {
+        if (!l.geo || l.a) continue;
+        const g = await nat("geocode", l.lat, l.lon);
+        if (g && g.address && !l.a) { l.a = g.address; l.geo = false; draw(); }
+      }
+    })();
     ok.onclick = async () => {
       err.hidden = true;
       const k0 = num(iIni.value);

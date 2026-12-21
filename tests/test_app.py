@@ -181,7 +181,36 @@ def t_dias_atrasados(p, v10=False):
     check("tocar un día sin registro abre el editor", pg.is_visible("#sheet") and "17 dic" in pg.inner_text("#sheet h2"))
     check("sin errores", not errs, errs); b.close()
 
+def t_cronologia(p):
+    print("Días atrasados con la Cronología de Google Maps")
+    Z = lambda d: "2026-12-%02d" % d
+    H = "Domicilio particular · Casa"
+    rows = [R(9, Z(15), 59290, 59412, "Auditorías a cuadrilla", H, "Zumpango"), R(10, Z(15), 59412, 59412, "Regreso a domicilio", "Zumpango", H),
+            R(11, Z(18), 59460, "", "", H, "")]
+    t = lambda h, m: "2026-12-16T%02d:%02d:00.000-06:00" % (h, m)
+    segs = [dict(t="v", s="2026-12-15T19:00:00.000-06:00", e=t(8, 0), lat=19.64691, lon=-99.118062, sem="HOME"),
+            dict(t="a", s=t(8, 0), e=t(9, 0), m=30000), dict(t="v", s=t(9, 0), e=t(10, 0), lat=19.8325, lon=-99.2122, sem="UNKNOWN"),
+            dict(t="a", s=t(10, 0), e=t(10, 15), m=5000), dict(t="v", s=t(10, 15), e=t(11, 0), lat=19.8313, lon=-99.2132, sem="UNKNOWN"),
+            dict(t="a", s=t(11, 0), e=t(12, 0), m=33000), dict(t="v", s=t(12, 0), e=t(22, 0), lat=19.64691, lon=-99.118062, sem="HOME")]
+    b, pg, errs = open_app(p, rows, {"tracking": False}, now=datetime.datetime(2026, 12, 21, 9, 0))
+    pg.evaluate("s=>{window.__timeline={ok:true,segments:s}}", segs)
+    pg.click("#t-pen"); pg.wait_for_timeout(400)
+    pg.click("#backlog button:has-text('Importar Cronología')"); pg.wait_for_timeout(600)
+    it = pg.locator(".dayitem").filter(has_text="16 dic")
+    check("el 16 ofrece armar con la Cronología", it.locator("button:has-text('Cronología')").count() == 1, it.all_inner_texts())
+    it.locator("button:has-text('Cronología')").click(); pg.wait_for_timeout(900)
+    kms = [pg.locator(".legcard .kmin input").nth(i).input_value() for i in range(pg.locator(".legcard").count())]
+    check("km de la Cronología ajustados al odómetro (48 km)", kms == ["59433", "59437", "59460"], kms)
+    names = [pg.locator(".legcard").nth(i).locator("input").first.input_value() for i in range(2)]
+    check("dirección buscada para los lugares", all(n.startswith("Calle") for n in names), names)
+    for i in range(2): pg.locator(".legcard").nth(i).locator(".chip").first.click()
+    pg.click("#sheet button:has-text('Guardar el día')"); pg.wait_for_timeout(1500)
+    d16 = [(x["kmIni"], x["kmFin"]) for x in rows_of(pg) if x["fTras"] == Z(16)]
+    check("16 guardado entre el 15 y el 18", d16 == [(59412, 59433), (59433, 59437), (59437, 59460)] and [x["fTras"][8:] for x in sorted(rows_of(pg), key=lambda y: y["r"])] == ["15", "15", "16", "16", "16", "18"], d16)
+    check("sin errores", not errs, errs); b.close()
+
 with sync_playwright() as p:
+    t_cronologia(p)
     t_dias_atrasados(p); t_dias_atrasados(p, v10=True)
     t_reabrir(p); t_paradas_y_cierre(p); t_paradas_y_cierre(p, v9=True); t_km_en_cadena(p)
 shutil.rmtree(SIM, ignore_errors=True)

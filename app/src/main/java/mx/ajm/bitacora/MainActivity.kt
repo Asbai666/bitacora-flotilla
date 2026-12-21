@@ -56,6 +56,21 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) handlePhoto(pendingCb, pendingSlot, uri, false)
         else reply(pendingCb, JSONObject().put("ok", false).put("cancelled", true))
     }
+    // archivo exportado de la Cronología de Google Maps (Timeline.json)
+    private var timelineCb = 0
+    private val pickTimeline = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = timelineCb
+        if (uri == null) { reply(cb, JSONObject().put("ok", false).put("cancelled", true)); return@registerForActivityResult }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val since = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() - 150L * 86_400_000L))
+                val segs = contentResolver.openInputStream(uri)!!.use { TimelineReader.read(it.buffered(), since) }
+                reply(cb, JSONObject().put("ok", true).put("segments", segs))
+            } catch (e: Throwable) {
+                reply(cb, JSONObject().put("ok", false).put("error", "No se pudo leer el archivo de la Cronología: " + (e.message ?: e.javaClass.simpleName)))
+            }
+        }
+    }
     private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permCb?.invoke(); permCb = null; emit("perms", permissionState())
     }
@@ -131,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         if (!fresh) try {
             val c = (java.net.URL(u.toString()).openConnection() as java.net.HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 15_000
-                setRequestProperty("User-Agent", "BitacoraFlotilla/5.0 (Android; mx.ajm.bitacora)")
+                setRequestProperty("User-Agent", "BitacoraFlotilla/5.1 (Android; mx.ajm.bitacora)")
                 setRequestProperty("Referer", "https://github.com/Asbai666/bitacora-flotilla")
             }
             if (c.responseCode == 200) { val bytes = c.inputStream.use { it.readBytes() }; f.writeBytes(bytes) }
@@ -379,6 +394,13 @@ class MainActivity : AppCompatActivity() {
                     reply(cb, JSONObject().put("ok", true).put("lat", l.first).put("lon", l.second).put("address", addr))
                 }
             }
+        }
+
+        /** Elegir el archivo exportado de la Cronología de Google Maps; responde con sus visitas y traslados resumidos. */
+        @JavascriptInterface fun pickTimeline(cb: Int) = runOnUiThread {
+            timelineCb = cb
+            try { pickTimeline.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }
+            catch (e: Exception) { reply(cb, JSONObject().put("ok", false).put("error", "No hay un selector de archivos disponible")) }
         }
 
         /** Dirección de unas coordenadas escritas a mano. */

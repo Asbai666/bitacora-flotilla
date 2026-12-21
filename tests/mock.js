@@ -35,7 +35,7 @@ window.Android={
  startTracking:id=>{S.tracking=true;keep();cb(id,{ok:true})}, stopTracking:()=>{S.tracking=false;keep()},
  exportTrack:(id)=>cb(id,{ok:true}), location:id=>cb(id,{ok:true,lat:H.lat,lon:H.lon,address:"Casa"}),
  photo:(id,slot)=>cb(id,{ok:true,slot,preview:"",km:window.__nextOdo||"",cands:[]}), permissions:id=>cb(id,cfg.perms),
- geocode:(id)=>cb(id,{ok:true,address:"Calle"}), addStop:(id)=>cb(id,{ok:true}),
+ geocode:(id,lat,lon)=>cb(id,{ok:true,address:"Calle "+lat.toFixed(3)}), pickTimeline:id=>cb(id,window.__timeline||{ok:false,cancelled:true}), addStop:(id)=>cb(id,{ok:true}),
  arm:()=>{},disarm:()=>{},clearPhoto:()=>{},stashSlots:()=>"{}",testAlert:()=>{},earthScope:()=>"",openUrl:u=>{S.lastUrl=u},battery:()=>{},exactAlarms:()=>{},appSettings:()=>{},backgroundLocation:()=>{}
 };
 })();
