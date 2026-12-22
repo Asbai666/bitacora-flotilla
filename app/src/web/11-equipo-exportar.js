@@ -78,13 +78,14 @@ function renderCalendar() {
     const rs = rows.filter(x => x.fTras === iso);
     const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
     let st = "";
-    if (rs.length && rs.every(isRestRow)) st = "rest";
+    const nmk = noMoveKind(rs);
+    if (nmk) st = nmk === "oficina" ? "rest ofi" : "rest";
     else if (pend[iso] === "open") st = "open";
     else if (rs.length) st = rs.some(x => missingFields(x).length) ? "miss" : "done";
     else if (pend[iso] === "missing") st = "none";
     else if (iso > today()) st = "future";
     const c = el("button", "cday " + st + (iso === today() ? " hoy" : ""));
-    c.append(el("b", "", String(d)), el("span", "ckm", st === "rest" ? "desc." : km ? fmt(km) : st === "none" ? "falta" : ""));
+    c.append(el("b", "", String(d)), el("span", "ckm", st === "rest" ? "desc." : st === "rest ofi" ? "ofic." : km ? fmt(km) : st === "none" ? "falta" : ""));
     if (rs.some(x => +x.importe > 0)) c.appendChild(el("i", "cfuel", "⛽"));
     c.onclick = () => {
       if (iso > today()) return;
@@ -96,7 +97,7 @@ function renderCalendar() {
   }
   box.appendChild(g);
   const lg = el("div", "clegend");
-  [["done", "completo"], ["miss", "incompleto"], ["open", "abierto"], ["none", "sin registro"], ["rest", "descanso"]].forEach(([k, t]) => { const s = el("span"); s.append(el("i", "dot " + k), t); lg.appendChild(s); });
+  [["done", "completo"], ["miss", "incompleto"], ["open", "abierto"], ["none", "sin registro"], ["rest", "descanso u oficina"]].forEach(([k, t]) => { const s = el("span"); s.append(el("i", "dot " + k), t); lg.appendChild(s); });
   box.appendChild(lg);
 }
 const openDays = new Set();
@@ -128,14 +129,14 @@ function renderList() {
     const misses = rs.filter(x => missingFields(x).length).length;
     if (onlyMissing && !misses) return;
     const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
-    const rest = rs.every(isRestRow), carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
+    const nmk = noMoveKind(rs), rest = !!nmk, carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
     const g = el("div", "dgroup" + (misses ? " miss" : "") + (rest ? " restday" : "")); g.id = "dg-" + dt;
     const h = el("button", "dayhead");
     // bloque de fecha estilo agenda: número grande, día de la semana y mes
     const db = el("span", "datebox" + (dt === today() ? " hoy" : ""));
     if (dt !== "sin-fecha") { const [yy, mm, dd] = dt.split("-").map(Number); db.append(el("small", "", DOW[new Date(yy, mm - 1, dd).getDay()]), el("b", "", String(dd)), el("small", "", MESES[mm - 1].slice(0, 3))); }
     const first = rs.find(x => x.a && !isHomeText(x.a));
-    const l = el("span", "dl"); l.append(el("b", "", rest ? "Día de descanso" : dt === "sin-fecha" ? "Sin fecha" : (first ? first.a : "Recorrido")), el("span", "hint", rest ? "Sin movimiento" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
+    const l = el("span", "dl"); l.append(el("b", "", rest ? (nmk === "oficina" ? "Apoyo en oficina" : "Día de descanso") : dt === "sin-fecha" ? "Sin fecha" : (first ? first.a : "Recorrido")), el("span", "hint", rest ? "Sin movimiento" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
     h.appendChild(db);
     const r = el("span", "dr"); r.append(el("b", "", rest ? "—" : fmt(km) + " km"));
     if (misses) r.appendChild(el("span", "badge bad", misses + " incompleto" + (misses === 1 ? "" : "s")));
@@ -223,6 +224,8 @@ function editRow(x) {
     ok.onclick = async () => {
       const entry = {}; ROWF.forEach(k => entry[k] = f[k].value.trim());
       if (num(entry.kmFin) !== null && num(entry.kmIni) !== null && num(entry.kmFin) < num(entry.kmIni)) { err.textContent = "El km final no puede ser menor que el inicial."; err.hidden = false; return; }
+      const nmE = noMoveErr(entry.asunto, entry.kmIni, entry.kmFin);
+      if (nmE) { f.kmFin.classList.add("bad"); err.textContent = nmE; err.hidden = false; return; }
       if ((entry.kmIni || entry.kmFin) && entry.asunto.length < 3) { f.asunto.classList.add("bad"); err.textContent = "Escribe el asunto: es obligatorio en cada registro de recorrido."; err.hidden = false; f.asunto.focus(); return; }
       ok.disabled = true; ok.textContent = "Guardando…";
       const r = await call("save", { row: x.r, entry, photoSlots: [], keepCarga: true });

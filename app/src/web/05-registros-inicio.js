@@ -74,7 +74,7 @@ function openStart(mode) {
     placeBox(sh, "de", "Sale de", day.entry.de || "", day.entry.deC || "");
     const err = errBox(sh);
     const go = el("button", "go big", confirm ? "Guardar km inicial" : "Iniciar día y grabar"); sh.appendChild(go);
-    if (!confirm) { const rest = el("button", "linkbtn", "Hoy no salgo: marcar día de descanso"); rest.onclick = openRest; sh.appendChild(rest); }
+    if (!confirm) { const rest = el("button", "linkbtn", "Hoy no uso el vehículo: descanso o apoyo en oficina"); rest.onclick = openRest; sh.appendChild(rest); }
     const no = el("button", "ghost", "Cancelar"); no.onclick = closeModal; sh.appendChild(no);
     let low = false;
     go.onclick = async () => {
@@ -129,22 +129,25 @@ async function confirmIni(km) {
   banner("ok", "Km inicial confirmado", fmt(km) + " km.", null, "ok");
 }
 
+// Hoy sin vehículo: descanso o apoyo en oficina. El vehículo no se mueve: mismo km al inicio y al final.
 function openRest() {
+  const km = lastKnownKm();
   openModal(sh => {
-    sh.append(el("h2", "", "¿" + fechaLarga(today()) + " es día de descanso?"),
-      el("p", "hint", "Se escribe una fila con la fecha, “DÍA DE DESCANSO” en asunto y el mismo kilometraje inicial y final (" + (lastKnownKm() !== null ? fmt(lastKnownKm()) + " km" : "último km registrado") + "). Hoy no sonarán alertas."));
-    const yes = el("button", "warnbtn", "Sí, hoy descanso"); const no = el("button", "ghost", "Cancelar");
+    sh.append(el("h2", "", "Hoy no uso el vehículo"),
+      el("p", "hint", "Se escribe una fila de " + fechaLarga(today()) + " con el mismo kilometraje al inicio y al final (" + (km !== null ? fmt(km) + " km" : "último km registrado") + "). Hoy no habrá alertas ni grabación de recorrido."));
+    const rest = el("button", "warnbtn big", "Día de descanso"), ofi = el("button", "primary big", "Apoyo en oficina"), no = el("button", "ghost", "Cancelar");
     no.onclick = closeModal;
-    yes.onclick = async () => {
-      yes.disabled = true; yes.textContent = "Guardando…";
-      const res = await call("rest", { date: today(), km: lastKnownKm() });
+    const go = async (kind, b) => {
+      rest.disabled = ofi.disabled = true; b.textContent = "Guardando…";
+      const res = kind === "rest" ? await call("rest", { date: today(), km }) : await saveDayCompat({ date: today(), replace: false, entries: [noMoveEntry("oficina", km !== null ? String(km) : "")] });
       closeModal();
-      if (!res.ok) { banner("bad", "No se guardó el día de descanso", res.error); return; }
+      if (!res.ok) { banner("bad", "No se guardó el día", saveDayErr(res.error)); return; }
       A.disarm();
-      day = freshDay(); day.stage = "rest"; day.row = res.row; persist(); render(); loadSheet();
-      banner("ok", "Día de descanso registrado", "Fila " + res.row + ". Las alertas de hoy quedan apagadas.", null, "ok");
+      day = freshDay(); day.stage = "rest"; day.noMove = kind; day.row = res.row || (res.rows || [])[0] || null; persist(); render(); loadSheet();
+      banner("ok", kind === "rest" ? "Día de descanso registrado" : "Apoyo en oficina registrado", "El vehículo queda en km " + (km !== null ? fmt(km) : "—") + ". Las alertas de hoy quedan apagadas.", null, "ok");
     };
-    const r = el("div", "actions"); r.append(yes, no); sh.appendChild(r);
+    rest.onclick = () => go("rest", rest); ofi.onclick = () => go("oficina", ofi);
+    sh.append(ofi, rest, no);
   });
 }
 

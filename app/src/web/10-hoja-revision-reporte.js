@@ -153,6 +153,15 @@ function audit(rows) {
     }
     if (isHomeText(x.de) && isHomeText(x.a) && prev && isHomeText(prev.a) && prev.fTras === x.fTras && !/DESCANSO/i.test(x.asunto))
       out.push({ x, kind: "warn", title: "Cierre repetido", text: "Va del domicilio al domicilio después de haber llegado.", fixes: [{ label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }] });
+    if (noMoveErr(x.asunto, x.kmIni, x.kmFin)) {
+      const d = num(x.kmFin) - num(x.kmIni);
+      const pv = rows.filter(y => y.r < x.r && y.fTras === x.fTras && num(y.kmFin) === num(x.kmIni)).sort((a, b) => b.r - a.r)[0];
+      out.push({ x, kind: "bad", title: "Km en " + (/DESCANSO/i.test(x.asunto) ? "descanso" : "apoyo en oficina"), text: fechaCorta(x.fTras) + ": la fila marca " + fmt(d) + " km (" + fmt(num(x.kmIni)) + " → " + fmt(num(x.kmFin)) + "), pero en descanso u oficina el vehículo no se mueve.",
+        fixes: (pv ? [{ label: "Pasar los " + fmt(d) + " km al tramo anterior (fila " + pv.r + ")", run: async () => {
+          try { await saveRows([{ row: pv.r, entry: Object.assign(rowEntry(pv), { kmFin: String(num(x.kmFin)) }) }, { row: x.r, entry: Object.assign(rowEntry(x), { kmIni: String(num(x.kmFin)) }) }]); banner("ok", "Km corregidos", "La fila " + x.r + " quedó sin movimiento y la " + pv.r + " lleva esos " + fmt(d) + " km.", null, "nm"); }
+          catch (e) { banner("bad", "No se corrigió", e.message, null, "nm"); }
+          loadSheet(); } }] : []).concat([{ label: "Editar la fila", run: () => editRow(x) }]) });
+    }
     if (facturaPendiente(x))
       out.push({ x, kind: "warn", title: "Carga sin No. de factura", text: "Carga del " + fechaCorta(x.fCarga) + " por $" + fmt(+x.importe || 0, 2) + " (" + Math.floor((Date.now() - new Date(x.fCarga + "T12:00").getTime()) / 864e5) + " días). Pide la factura y anótala.", fixes: [{ label: "Anotar factura", run: () => editRow(x) }] });
     if ((x.kmIni !== "" || x.kmFin !== "") && !current && !String(x.asunto || "").trim())

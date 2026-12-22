@@ -772,7 +772,7 @@ function openStart(mode) {
     placeBox(sh, "de", "Sale de", day.entry.de || "", day.entry.deC || "");
     const err = errBox(sh);
     const go = el("button", "go big", confirm ? "Guardar km inicial" : "Iniciar día y grabar"); sh.appendChild(go);
-    if (!confirm) { const rest = el("button", "linkbtn", "Hoy no salgo: marcar día de descanso"); rest.onclick = openRest; sh.appendChild(rest); }
+    if (!confirm) { const rest = el("button", "linkbtn", "Hoy no uso el vehículo: descanso o apoyo en oficina"); rest.onclick = openRest; sh.appendChild(rest); }
     const no = el("button", "ghost", "Cancelar"); no.onclick = closeModal; sh.appendChild(no);
     let low = false;
     go.onclick = async () => {
@@ -827,22 +827,25 @@ async function confirmIni(km) {
   banner("ok", "Km inicial confirmado", fmt(km) + " km.", null, "ok");
 }
 
+// Hoy sin vehículo: descanso o apoyo en oficina. El vehículo no se mueve: mismo km al inicio y al final.
 function openRest() {
+  const km = lastKnownKm();
   openModal(sh => {
-    sh.append(el("h2", "", "¿" + fechaLarga(today()) + " es día de descanso?"),
-      el("p", "hint", "Se escribe una fila con la fecha, “DÍA DE DESCANSO” en asunto y el mismo kilometraje inicial y final (" + (lastKnownKm() !== null ? fmt(lastKnownKm()) + " km" : "último km registrado") + "). Hoy no sonarán alertas."));
-    const yes = el("button", "warnbtn", "Sí, hoy descanso"); const no = el("button", "ghost", "Cancelar");
+    sh.append(el("h2", "", "Hoy no uso el vehículo"),
+      el("p", "hint", "Se escribe una fila de " + fechaLarga(today()) + " con el mismo kilometraje al inicio y al final (" + (km !== null ? fmt(km) + " km" : "último km registrado") + "). Hoy no habrá alertas ni grabación de recorrido."));
+    const rest = el("button", "warnbtn big", "Día de descanso"), ofi = el("button", "primary big", "Apoyo en oficina"), no = el("button", "ghost", "Cancelar");
     no.onclick = closeModal;
-    yes.onclick = async () => {
-      yes.disabled = true; yes.textContent = "Guardando…";
-      const res = await call("rest", { date: today(), km: lastKnownKm() });
+    const go = async (kind, b) => {
+      rest.disabled = ofi.disabled = true; b.textContent = "Guardando…";
+      const res = kind === "rest" ? await call("rest", { date: today(), km }) : await saveDayCompat({ date: today(), replace: false, entries: [noMoveEntry("oficina", km !== null ? String(km) : "")] });
       closeModal();
-      if (!res.ok) { banner("bad", "No se guardó el día de descanso", res.error); return; }
+      if (!res.ok) { banner("bad", "No se guardó el día", saveDayErr(res.error)); return; }
       A.disarm();
-      day = freshDay(); day.stage = "rest"; day.row = res.row; persist(); render(); loadSheet();
-      banner("ok", "Día de descanso registrado", "Fila " + res.row + ". Las alertas de hoy quedan apagadas.", null, "ok");
+      day = freshDay(); day.stage = "rest"; day.noMove = kind; day.row = res.row || (res.rows || [])[0] || null; persist(); render(); loadSheet();
+      banner("ok", kind === "rest" ? "Día de descanso registrado" : "Apoyo en oficina registrado", "El vehículo queda en km " + (km !== null ? fmt(km) : "—") + ". Las alertas de hoy quedan apagadas.", null, "ok");
     };
-    const r = el("div", "actions"); r.append(yes, no); sh.appendChild(r);
+    rest.onclick = () => go("rest", rest); ofi.onclick = () => go("oficina", ofi);
+    sh.append(ofi, rest, no);
   });
 }
 
@@ -1812,6 +1815,15 @@ function audit(rows) {
     }
     if (isHomeText(x.de) && isHomeText(x.a) && prev && isHomeText(prev.a) && prev.fTras === x.fTras && !/DESCANSO/i.test(x.asunto))
       out.push({ x, kind: "warn", title: "Cierre repetido", text: "Va del domicilio al domicilio después de haber llegado.", fixes: [{ label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }] });
+    if (noMoveErr(x.asunto, x.kmIni, x.kmFin)) {
+      const d = num(x.kmFin) - num(x.kmIni);
+      const pv = rows.filter(y => y.r < x.r && y.fTras === x.fTras && num(y.kmFin) === num(x.kmIni)).sort((a, b) => b.r - a.r)[0];
+      out.push({ x, kind: "bad", title: "Km en " + (/DESCANSO/i.test(x.asunto) ? "descanso" : "apoyo en oficina"), text: fechaCorta(x.fTras) + ": la fila marca " + fmt(d) + " km (" + fmt(num(x.kmIni)) + " → " + fmt(num(x.kmFin)) + "), pero en descanso u oficina el vehículo no se mueve.",
+        fixes: (pv ? [{ label: "Pasar los " + fmt(d) + " km al tramo anterior (fila " + pv.r + ")", run: async () => {
+          try { await saveRows([{ row: pv.r, entry: Object.assign(rowEntry(pv), { kmFin: String(num(x.kmFin)) }) }, { row: x.r, entry: Object.assign(rowEntry(x), { kmIni: String(num(x.kmFin)) }) }]); banner("ok", "Km corregidos", "La fila " + x.r + " quedó sin movimiento y la " + pv.r + " lleva esos " + fmt(d) + " km.", null, "nm"); }
+          catch (e) { banner("bad", "No se corrigió", e.message, null, "nm"); }
+          loadSheet(); } }] : []).concat([{ label: "Editar la fila", run: () => editRow(x) }]) });
+    }
     if (facturaPendiente(x))
       out.push({ x, kind: "warn", title: "Carga sin No. de factura", text: "Carga del " + fechaCorta(x.fCarga) + " por $" + fmt(+x.importe || 0, 2) + " (" + Math.floor((Date.now() - new Date(x.fCarga + "T12:00").getTime()) / 864e5) + " días). Pide la factura y anótala.", fixes: [{ label: "Anotar factura", run: () => editRow(x) }] });
     if ((x.kmIni !== "" || x.kmFin !== "") && !current && !String(x.asunto || "").trim())
@@ -1948,13 +1960,14 @@ function renderCalendar() {
     const rs = rows.filter(x => x.fTras === iso);
     const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
     let st = "";
-    if (rs.length && rs.every(isRestRow)) st = "rest";
+    const nmk = noMoveKind(rs);
+    if (nmk) st = nmk === "oficina" ? "rest ofi" : "rest";
     else if (pend[iso] === "open") st = "open";
     else if (rs.length) st = rs.some(x => missingFields(x).length) ? "miss" : "done";
     else if (pend[iso] === "missing") st = "none";
     else if (iso > today()) st = "future";
     const c = el("button", "cday " + st + (iso === today() ? " hoy" : ""));
-    c.append(el("b", "", String(d)), el("span", "ckm", st === "rest" ? "desc." : km ? fmt(km) : st === "none" ? "falta" : ""));
+    c.append(el("b", "", String(d)), el("span", "ckm", st === "rest" ? "desc." : st === "rest ofi" ? "ofic." : km ? fmt(km) : st === "none" ? "falta" : ""));
     if (rs.some(x => +x.importe > 0)) c.appendChild(el("i", "cfuel", "⛽"));
     c.onclick = () => {
       if (iso > today()) return;
@@ -1966,7 +1979,7 @@ function renderCalendar() {
   }
   box.appendChild(g);
   const lg = el("div", "clegend");
-  [["done", "completo"], ["miss", "incompleto"], ["open", "abierto"], ["none", "sin registro"], ["rest", "descanso"]].forEach(([k, t]) => { const s = el("span"); s.append(el("i", "dot " + k), t); lg.appendChild(s); });
+  [["done", "completo"], ["miss", "incompleto"], ["open", "abierto"], ["none", "sin registro"], ["rest", "descanso u oficina"]].forEach(([k, t]) => { const s = el("span"); s.append(el("i", "dot " + k), t); lg.appendChild(s); });
   box.appendChild(lg);
 }
 const openDays = new Set();
@@ -1998,14 +2011,14 @@ function renderList() {
     const misses = rs.filter(x => missingFields(x).length).length;
     if (onlyMissing && !misses) return;
     const km = rs.reduce((s, x) => s + (num(x.kmIni) !== null && num(x.kmFin) !== null && num(x.kmFin) >= num(x.kmIni) ? num(x.kmFin) - num(x.kmIni) : 0), 0);
-    const rest = rs.every(isRestRow), carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
+    const nmk = noMoveKind(rs), rest = !!nmk, carga = rs.some(x => x.importe !== "" && +x.importe > 0), open = rs.some(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
     const g = el("div", "dgroup" + (misses ? " miss" : "") + (rest ? " restday" : "")); g.id = "dg-" + dt;
     const h = el("button", "dayhead");
     // bloque de fecha estilo agenda: número grande, día de la semana y mes
     const db = el("span", "datebox" + (dt === today() ? " hoy" : ""));
     if (dt !== "sin-fecha") { const [yy, mm, dd] = dt.split("-").map(Number); db.append(el("small", "", DOW[new Date(yy, mm - 1, dd).getDay()]), el("b", "", String(dd)), el("small", "", MESES[mm - 1].slice(0, 3))); }
     const first = rs.find(x => x.a && !isHomeText(x.a));
-    const l = el("span", "dl"); l.append(el("b", "", rest ? "Día de descanso" : dt === "sin-fecha" ? "Sin fecha" : (first ? first.a : "Recorrido")), el("span", "hint", rest ? "Sin movimiento" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
+    const l = el("span", "dl"); l.append(el("b", "", rest ? (nmk === "oficina" ? "Apoyo en oficina" : "Día de descanso") : dt === "sin-fecha" ? "Sin fecha" : (first ? first.a : "Recorrido")), el("span", "hint", rest ? "Sin movimiento" : rs.length + (rs.length === 1 ? " registro" : " registros") + (carga ? " · ⛽ carga" : "") + (open ? " · abierto" : "")));
     h.appendChild(db);
     const r = el("span", "dr"); r.append(el("b", "", rest ? "—" : fmt(km) + " km"));
     if (misses) r.appendChild(el("span", "badge bad", misses + " incompleto" + (misses === 1 ? "" : "s")));
@@ -2093,6 +2106,8 @@ function editRow(x) {
     ok.onclick = async () => {
       const entry = {}; ROWF.forEach(k => entry[k] = f[k].value.trim());
       if (num(entry.kmFin) !== null && num(entry.kmIni) !== null && num(entry.kmFin) < num(entry.kmIni)) { err.textContent = "El km final no puede ser menor que el inicial."; err.hidden = false; return; }
+      const nmE = noMoveErr(entry.asunto, entry.kmIni, entry.kmFin);
+      if (nmE) { f.kmFin.classList.add("bad"); err.textContent = nmE; err.hidden = false; return; }
       if ((entry.kmIni || entry.kmFin) && entry.asunto.length < 3) { f.asunto.classList.add("bad"); err.textContent = "Escribe el asunto: es obligatorio en cada registro de recorrido."; err.hidden = false; f.asunto.focus(); return; }
       ok.disabled = true; ok.textContent = "Guardando…";
       const r = await call("save", { row: x.r, entry, photoSlots: [], keepCarga: true });
@@ -2276,6 +2291,14 @@ const DOW = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const fechaDia = iso => { const [y, m, d] = iso.split("-").map(Number); return DOW[new Date(y, m - 1, d).getDay()] + " " + d + " " + MESES[m - 1].slice(0, 3).toLowerCase(); };
 const isWorkday = iso => { const [y, m, d] = iso.split("-").map(Number); return !cfg.workDays || !!((cfg.workDays >> new Date(y, m - 1, d).getDay()) & 1); };
 const isRestRow = x => /DESCANSO/i.test(x.asunto || "");
+// Días sin vehículo: en descanso y en apoyo en oficina el vehículo no se mueve y el odómetro no cambia.
+const NOMOVE_RE = /DESCANSO|APOYO EN OFICINA/i;
+const isNoMoveRow = x => NOMOVE_RE.test(x.asunto || "");
+const noMoveKind = rs => rs.length && rs.every(x => num(x.kmIni) === num(x.kmFin) && (isNoMoveRow(x) || /regreso a domicilio/i.test(x.asunto || ""))) && rs.some(isNoMoveRow)
+  ? (rs.some(x => /APOYO EN OFICINA/i.test(x.asunto || "")) ? "oficina" : "rest") : null;
+// km recorridos en una fila de descanso u oficina: no debería haber
+const noMoveErr = (asunto, ki, kf) => NOMOVE_RE.test(asunto || "") && num(ki) !== null && num(kf) !== null && num(kf) !== num(ki)
+  ? "En " + (/DESCANSO/i.test(asunto) ? "descanso" : "apoyo en oficina") + " el vehículo no se mueve: el km final debe ser igual al inicial (" + fmt(num(ki)) + ")." : "";
 
 // km disponibles para un día: donde terminó el día anterior y donde empieza el siguiente
 function dayBounds(date) {
@@ -2397,7 +2420,10 @@ function renderPendientes() {
     const cap = el("button", "primary small", o.gps ? "Armar con el GPS" : o.tl ? "Armar con la Cronología" : o.kind === "open" ? "Completar el día" : "Capturar recorrido");
     cap.onclick = () => openDayEditor(o.date);
     acts.appendChild(cap);
-    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps && !(o.tl && o.tl.km > 1)) { const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r); }
+    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps && !(o.tl && o.tl.km > 1)) {
+      const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r);
+      const f = el("button", "ghost small", "Apoyo en oficina"); f.onclick = () => saveRestDay(o, f, "oficina"); acts.appendChild(f);
+    }
     c.appendChild(acts); box.appendChild(c);
   });
   // asuntos vacíos
@@ -2409,12 +2435,17 @@ function renderPendientes() {
   }
 }
 
-async function saveRestDay(o, btn) {
+// Día sin vehículo: una sola fila con el mismo km al inicio y al final (descanso, o apoyo en oficina desde casa)
+const noMoveEntry = (kind, km) => kind === "oficina"
+  ? { kmIni: km, kmFin: km, asunto: "Apoyo en oficina", de: homeLabel(), deC: homeCoords(), a: homeLabel(), aC: homeCoords() }
+  : { kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" };
+async function saveRestDay(o, btn, kind) {
+  const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
   const km = o.prevEnd !== null ? String(o.prevEnd) : "";
-  const r = await saveDayCompat({ date: o.date, replace: o.rows.length > 0, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
-  if (!r.ok) { banner("bad", "No se guardó el descanso", saveDayErr(r.error), null, "pend"); if (btn) { btn.disabled = false; btn.textContent = "Fue descanso"; } return; }
-  banner("ok", fechaDia(o.date) + " quedó como descanso", "Km " + (km || "—") + " sin movimiento.", null, "pend");
+  const r = await saveDayCompat({ date: o.date, replace: o.rows.length > 0, entries: [noMoveEntry(kind, km)] });
+  if (!r.ok) { banner("bad", "No se guardó el día", saveDayErr(r.error), null, "pend"); if (btn) { btn.disabled = false; btn.textContent = label; } return; }
+  banner("ok", fechaDia(o.date) + " quedó como " + (kind === "oficina" ? "apoyo en oficina" : "descanso"), "Km " + (km || "—") + " sin movimiento del vehículo.", null, "pend");
   afterDaySaved(o.date);
 }
 // Guarda un día completo. Con el servicio v11 es una sola llamada (saveDay). Con un servicio anterior se hace
@@ -2579,6 +2610,8 @@ function openDayEditor(date) {
         const l = legs[i], c = list.children[i];
         if (!l.home && String(l.asunto || "").trim().length < 3) { c.querySelectorAll("input")[1].classList.add("bad"); failMsg(err, "Falta el asunto de la parada " + (i + 1) + "."); c.scrollIntoView({ block: "center" }); return; }
         if (!l.home && !String(l.a || "").trim()) { c.querySelector("input").classList.add("bad"); failMsg(err, "Falta el lugar de la parada " + (i + 1) + "."); return; }
+        const nm = !l.home && noMoveErr(l.asunto, prev, l.km);
+        if (nm) { c.querySelector(".kmin input").classList.add("bad"); failMsg(err, "Parada " + (i + 1) + ": " + nm); return; }
         if (l.km === null || l.km === undefined || l.km < prev) { c.querySelector(".kmin input").classList.add("bad"); failMsg(err, l.km === null || l.km === undefined ? "Falta el km de " + (l.home ? "regreso" : "la parada " + (i + 1)) + " (o usa Repartir)." : "El km de " + (l.home ? "regreso" : "la parada " + (i + 1)) + " es menor que el anterior."); return; }
         prev = l.km;
       }
@@ -2622,7 +2655,7 @@ function render() {
   $("btnMySheet").disabled = !cfg.sheetUrl;
   if (day.stage === "idle" && home() && !has(day.entry.de)) { day.entry.de = homeLabel(); day.entry.deC = homeCoords(); }
   const armed = day.stage === "idle" && cfg.armed;
-  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "En ruta"], closed: ["closed", "Día cerrado"], rest: ["rest", "Descanso"] }[day.stage];
+  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "En ruta"], closed: ["closed", "Día cerrado"], rest: ["rest", day.noMove === "oficina" ? "Oficina" : "Descanso"] }[day.stage];
   $("dayPill").className = "pill " + P[0]; $("dayPill").textContent = P[1];
   { const [y, m, d] = (day.date || today()).split("-").map(Number); $("hdDate").textContent = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"][new Date(y, m - 1, d).getDay()] + " " + d + " " + MESES[m - 1].slice(0, 3).toLowerCase(); }
   renderHome(); renderToday();

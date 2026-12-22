@@ -209,7 +209,38 @@ def t_cronologia(p):
     check("16 guardado entre el 15 y el 18", d16 == [(59412, 59433), (59433, 59437), (59437, 59460)] and [x["fTras"][8:] for x in sorted(rows_of(pg), key=lambda y: y["r"])] == ["15", "15", "16", "16", "16", "18"], d16)
     check("sin errores", not errs, errs); b.close()
 
+def t_sin_vehiculo(p):
+    print("Descanso y apoyo en oficina: el vehículo no se mueve")
+    Z = lambda d: "2026-12-%02d" % d
+    H = "Domicilio particular · Casa"
+    rows = [R(9, Z(15), 59290, 59412, "Auditorías a cuadrilla", H, "Zumpango"), R(10, Z(15), 59412, 59412, "Regreso a domicilio", "Zumpango", H),
+            R(11, Z(18), 59412, 59587, "Auditorías a cuadrilla", H, "Arrayanes 7"), R(12, Z(18), 59587, 59589, "Apoyo en oficina vehículo propio", "Arrayanes 7", "Clemátides"),
+            R(13, Z(18), 59589, 59601, "Regreso a domicilio", "Clemátides", H)]
+    b, pg, errs = open_app(p, rows, {"tracking": False}, now=datetime.datetime(2026, 12, 21, 9, 0))
+    pg.click("#t-pen"); pg.wait_for_timeout(400)
+    it = pg.locator(".dayitem").filter(has_text="16 dic")
+    it.locator("button:has-text('Apoyo en oficina')").click(); pg.wait_for_timeout(1200)
+    d16 = [(x["kmIni"], x["kmFin"], x["asunto"]) for x in rows_of(pg) if x["fTras"] == Z(16)]
+    check("16 como apoyo en oficina sin km", d16 == [(59412, 59412, "Apoyo en oficina")], d16)
+    iss = pg.locator("#audit .issue").filter(has_text="apoyo en oficina")
+    check("avisa km en apoyo en oficina", iss.count() == 1, pg.locator("#audit").inner_text()[:300])
+    iss.locator("button").first.click(); pg.wait_for_timeout(1500)
+    d18 = [(x["kmIni"], x["kmFin"]) for x in rows_of(pg) if x["fTras"] == Z(18)]
+    check("los 2 km pasan al tramo anterior", d18 == [(59412, 59589), (59589, 59589), (59589, 59601)], d18)
+    pg.click("#t-reg"); pg.wait_for_timeout(400)
+    c16 = pg.locator("#cal .cday").nth(15)
+    check("calendario muestra oficina", "ofi" in (c16.get_attribute("class") or "") and "ofic" in c16.inner_text(), c16.get_attribute("class"))
+    check("sin errores", not errs, errs); b.close()
+    # hoy sin vehículo desde Inicio de día
+    b, pg, errs = open_app(p, rows[:2], {"tracking": False})
+    pg.click("#actStart"); pg.wait_for_timeout(300); pg.click("#sheet button:has-text('Hoy no uso el vehículo')"); pg.wait_for_timeout(300)
+    pg.click("#sheet button:has-text('Apoyo en oficina')"); pg.wait_for_timeout(1200)
+    hoy = [(x["kmIni"], x["kmFin"], x["asunto"]) for x in rows_of(pg) if x["fTras"] == T]
+    check("hoy apoyo en oficina con el mismo km", len(hoy) == 1 and hoy[0][0] == hoy[0][1] and hoy[0][2] == "Apoyo en oficina" and pg.inner_text("#dayPill").upper() == "OFICINA", (hoy, pg.inner_text("#dayPill")))
+    check("sin errores", not errs, errs); b.close()
+
 with sync_playwright() as p:
+    t_sin_vehiculo(p)
     t_cronologia(p)
     t_dias_atrasados(p); t_dias_atrasados(p, v10=True)
     t_reabrir(p); t_paradas_y_cierre(p); t_paradas_y_cierre(p, v9=True); t_km_en_cadena(p)

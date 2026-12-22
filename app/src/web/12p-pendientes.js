@@ -5,6 +5,14 @@ const DOW = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const fechaDia = iso => { const [y, m, d] = iso.split("-").map(Number); return DOW[new Date(y, m - 1, d).getDay()] + " " + d + " " + MESES[m - 1].slice(0, 3).toLowerCase(); };
 const isWorkday = iso => { const [y, m, d] = iso.split("-").map(Number); return !cfg.workDays || !!((cfg.workDays >> new Date(y, m - 1, d).getDay()) & 1); };
 const isRestRow = x => /DESCANSO/i.test(x.asunto || "");
+// Días sin vehículo: en descanso y en apoyo en oficina el vehículo no se mueve y el odómetro no cambia.
+const NOMOVE_RE = /DESCANSO|APOYO EN OFICINA/i;
+const isNoMoveRow = x => NOMOVE_RE.test(x.asunto || "");
+const noMoveKind = rs => rs.length && rs.every(x => num(x.kmIni) === num(x.kmFin) && (isNoMoveRow(x) || /regreso a domicilio/i.test(x.asunto || ""))) && rs.some(isNoMoveRow)
+  ? (rs.some(x => /APOYO EN OFICINA/i.test(x.asunto || "")) ? "oficina" : "rest") : null;
+// km recorridos en una fila de descanso u oficina: no debería haber
+const noMoveErr = (asunto, ki, kf) => NOMOVE_RE.test(asunto || "") && num(ki) !== null && num(kf) !== null && num(kf) !== num(ki)
+  ? "En " + (/DESCANSO/i.test(asunto) ? "descanso" : "apoyo en oficina") + " el vehículo no se mueve: el km final debe ser igual al inicial (" + fmt(num(ki)) + ")." : "";
 
 // km disponibles para un día: donde terminó el día anterior y donde empieza el siguiente
 function dayBounds(date) {
@@ -126,7 +134,10 @@ function renderPendientes() {
     const cap = el("button", "primary small", o.gps ? "Armar con el GPS" : o.tl ? "Armar con la Cronología" : o.kind === "open" ? "Completar el día" : "Capturar recorrido");
     cap.onclick = () => openDayEditor(o.date);
     acts.appendChild(cap);
-    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps && !(o.tl && o.tl.km > 1)) { const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r); }
+    if (o.kind === "missing" && (o.gap === 0 || o.gap === null) && !o.gps && !(o.tl && o.tl.km > 1)) {
+      const r = el("button", "ghost small", "Fue descanso"); r.onclick = () => saveRestDay(o, r); acts.appendChild(r);
+      const f = el("button", "ghost small", "Apoyo en oficina"); f.onclick = () => saveRestDay(o, f, "oficina"); acts.appendChild(f);
+    }
     c.appendChild(acts); box.appendChild(c);
   });
   // asuntos vacíos
@@ -138,12 +149,17 @@ function renderPendientes() {
   }
 }
 
-async function saveRestDay(o, btn) {
+// Día sin vehículo: una sola fila con el mismo km al inicio y al final (descanso, o apoyo en oficina desde casa)
+const noMoveEntry = (kind, km) => kind === "oficina"
+  ? { kmIni: km, kmFin: km, asunto: "Apoyo en oficina", de: homeLabel(), deC: homeCoords(), a: homeLabel(), aC: homeCoords() }
+  : { kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" };
+async function saveRestDay(o, btn, kind) {
+  const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
   const km = o.prevEnd !== null ? String(o.prevEnd) : "";
-  const r = await saveDayCompat({ date: o.date, replace: o.rows.length > 0, entries: [{ kmIni: km, kmFin: km, asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }] });
-  if (!r.ok) { banner("bad", "No se guardó el descanso", saveDayErr(r.error), null, "pend"); if (btn) { btn.disabled = false; btn.textContent = "Fue descanso"; } return; }
-  banner("ok", fechaDia(o.date) + " quedó como descanso", "Km " + (km || "—") + " sin movimiento.", null, "pend");
+  const r = await saveDayCompat({ date: o.date, replace: o.rows.length > 0, entries: [noMoveEntry(kind, km)] });
+  if (!r.ok) { banner("bad", "No se guardó el día", saveDayErr(r.error), null, "pend"); if (btn) { btn.disabled = false; btn.textContent = label; } return; }
+  banner("ok", fechaDia(o.date) + " quedó como " + (kind === "oficina" ? "apoyo en oficina" : "descanso"), "Km " + (km || "—") + " sin movimiento del vehículo.", null, "pend");
   afterDaySaved(o.date);
 }
 // Guarda un día completo. Con el servicio v11 es una sola llamada (saveDay). Con un servicio anterior se hace
@@ -308,6 +324,8 @@ function openDayEditor(date) {
         const l = legs[i], c = list.children[i];
         if (!l.home && String(l.asunto || "").trim().length < 3) { c.querySelectorAll("input")[1].classList.add("bad"); failMsg(err, "Falta el asunto de la parada " + (i + 1) + "."); c.scrollIntoView({ block: "center" }); return; }
         if (!l.home && !String(l.a || "").trim()) { c.querySelector("input").classList.add("bad"); failMsg(err, "Falta el lugar de la parada " + (i + 1) + "."); return; }
+        const nm = !l.home && noMoveErr(l.asunto, prev, l.km);
+        if (nm) { c.querySelector(".kmin input").classList.add("bad"); failMsg(err, "Parada " + (i + 1) + ": " + nm); return; }
         if (l.km === null || l.km === undefined || l.km < prev) { c.querySelector(".kmin input").classList.add("bad"); failMsg(err, l.km === null || l.km === undefined ? "Falta el km de " + (l.home ? "regreso" : "la parada " + (i + 1)) + " (o usa Repartir)." : "El km de " + (l.home ? "regreso" : "la parada " + (i + 1)) + " es menor que el anterior."); return; }
         prev = l.km;
       }

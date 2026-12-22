@@ -22,7 +22,7 @@ function render() {
   $("btnMySheet").disabled = !cfg.sheetUrl;
   if (day.stage === "idle" && home() && !has(day.entry.de)) { day.entry.de = homeLabel(); day.entry.deC = homeCoords(); }
   const armed = day.stage === "idle" && cfg.armed;
-  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "En ruta"], closed: ["closed", "Día cerrado"], rest: ["rest", "Descanso"] }[day.stage];
+  const P = armed ? ["armed", "Esperando salida"] : { idle: ["idle", "Sin iniciar"], running: ["run", "En ruta"], closed: ["closed", "Día cerrado"], rest: ["rest", day.noMove === "oficina" ? "Oficina" : "Descanso"] }[day.stage];
   $("dayPill").className = "pill " + P[0]; $("dayPill").textContent = P[1];
   { const [y, m, d] = (day.date || today()).split("-").map(Number); $("hdDate").textContent = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"][new Date(y, m - 1, d).getDay()] + " " + d + " " + MESES[m - 1].slice(0, 3).toLowerCase(); }
   renderHome(); renderToday();
