@@ -105,6 +105,7 @@ function openCarga() {
         markUploaded(slots);
         CARGA_SLOTS.forEach(x => { delete day.photos[x.slot]; A.clearPhoto(x.slot); });
         save(CKEY, {}); persist(); closeModal(); loadSheet();
+        if (r.queued) { banner("alert", "Carga guardada en el teléfono, todavía no en la hoja", "Se sube sola al volver la señal (verás \"registros por subir\"). Si falla, queda en el aviso para reintentarla.", null, "ok"); return; }
         banner("ok", "Carga guardada " + enFila(r.row), money(num(carga.importe)) + " · " + fmt(num(carga.litros), 3) + " L · folio " + (carga.folio || "—") + (r.evidenceTab ? ". Fotos y datos en la pestaña " + r.evidenceTab + "." : "."), null, "ok");
       } catch (e) { err.textContent = e.message; err.hidden = false; ok.disabled = false; ok.textContent = "Reintentar"; }
     };

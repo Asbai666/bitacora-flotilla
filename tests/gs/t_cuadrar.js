@@ -26,4 +26,19 @@ ok('asunto vacío se avisa', r.issues.some(x => /sin asunto/.test(x)), r.issues)
 ok('lista de cuadres hechos', r.fixes.length >= 4, r.fixes);
 const r2 = api.cuadrar_(sh, { apply: true, tz: 'America/Mexico_City' });
 ok('segunda pasada sin cambios', r2.fixes.length === 0, r2.fixes);
+// cargas contra evidencias, fechas del mes y distancia
+{
+  const c = (f, ki, kf, no, imp, lit) => { const r = row(f, ki, kf, 'Gasolinería', H, HC, H, HC); r[0] = no; r[1] = r[5]; r[2] = imp; r[3] = lit; return r; };
+  const ev = (lit, imp, fe, od) => { const g = Array.from({ length: 30 }, () => []); if (lit) { g[3][8] = lit; g[3][9] = imp; g[4][8] = fe; } g[24] = ['COMENTARIOS:', od ? 'Folio: 1 · Odómetro: ' + od + ' km' : '']; return g; };
+  const rows2 = [c('2026-12-01', 100, 100, '1', 500, 5), row('2026-12-01', 100, 400, 'Auditorías', H, HC, 'Tula', '20.05, -99.34'), Object.assign(c('2026-12-03', 400, 400, '3', 300, 10), { 11: 'Tula', 12: '20.05, -99.34', 13: 'Tula', 14: '20.05, -99.34' }), row('2026-12-03', 400, 401, 'Auditorías', 'Tula', '20.05, -99.34', H, HC), ...Array.from({ length: 3 }, () => Array(15).fill(''))];
+  const { sh, api } = load(rows2, { __ev: { '1a Evidencia': ev(5, 500, '30/11/2026 22:10', 100), '2a Evidencia': ev(), '3a Evidencia': ev(15, 250, '05/12/2026 10:00', 0) } });
+  const r = api.cuadrar_(sh, { apply: false, tz: 'America/Mexico_City' }), has = re => r.issues.some(x => re.test(x));
+  ok('fecha de carga distinta al ticket', has(/Carga 1 .*ticket dice 30\/11/), r.issues);
+  ok('número de carga salteado', has(/2ª del mes pero dice No. 3/), r.issues);
+  ok('carga sin su evidencia', has(/la carga 2 no tiene su evidencia/), r.issues);
+  ok('evidencia sin carga en la Bitácora', has(/3a Evidencia: tiene una carga/), r.issues);
+  ok('día del mes sin registro', has(/Día 02\/12: sin registro/), r.issues);
+  ok('km menos que la línea recta', has(/Fila 12 .*línea recta/), r.issues);
+  ok('rendimiento fuera de lo normal', has(/km\/L/), r.issues);
+}
 console.log(fails ? fails + ' FALLAS' : 'TODO BIEN'); process.exit(fails ? 1 : 0);

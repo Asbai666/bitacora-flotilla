@@ -36,7 +36,17 @@ const rawCall = async (action, payload) => {
 // ---------- cola sin señal ----------
 // Si no hay señal, el registro se guarda en el teléfono con una fila provisional (p1, p2…) y se sube
 // solo, en el mismo orden, cuando vuelve la conexión. Las fotos se copian para que no se pierdan.
-const QKEY = "bitacora-cola", QMAP = "bitacora-cola-filas";
+const QKEY = "bitacora-cola", QMAP = "bitacora-cola-filas", FKEY = "bitacora-no-guardados";
+// lo que está en el teléfono sin llegar a la hoja (para la revisión): por subir y no guardados
+function unsent() {
+  const f = load(FKEY, []), d = x => (x.payload.carga && x.payload.carga.fCarga) || x.payload.date || (x.payload.entry && x.payload.entry.fecha) || "";
+  return queue.map(x => ({ kind: "cola", action: x.action, date: d(x), carga: x.payload.carga })).concat(f.map(x => ({ kind: "fallo", action: x.action, date: d(x), carga: x.payload.carga, error: x.error })));
+}
+function retryFailed() {
+  const f = load(FKEY, []); if (!f.length) return;
+  f.forEach(x => { queue.push({ action: x.action, payload: Object.assign({}, x.payload, { row: x.action === "carga" ? x.payload.row : x.payload.row }), t: x.t }); });
+  save(QKEY, queue); save(FKEY, []); renderQueue(); flushQueue();
+}
 let queue = [], rowMap = {};   // se cargan del teléfono más abajo, junto con el estado del día
 const QUEUED = ["save", "carga", "rest", "header"];
 const isTmp = r => typeof r === "string" && /^p\d+$/.test(r);
@@ -80,8 +90,13 @@ async function flushQueue() {
       const r = await rawCall(op.action, p);
       if (!r.ok && r.net) break;
       queue.shift(); save(QKEY, queue);
+      if (!r.ok) {
+        // no se tira: queda en "no guardados" con sus fotos, para reintentarlo o revisarlo (antes se perdía, p. ej. una carga)
+        const f = load(FKEY, []); f.push({ action: op.action, payload: op.payload, t: op.t, error: r.error || "Error", tf: Date.now() }); save(FKEY, f);
+        banner("bad", (op.action === "carga" ? "Una carga de gasolina" : "Un registro pendiente") + " no se guardó", (r.error || "") + ". Quedó en el teléfono: puedes reintentarlo desde el aviso de registros.", null, "qfail");
+        if (tmp) mapRows(x => x === tmp ? null : x); continue;
+      }
       (p.photoSlots || []).forEach(x => A.clearPhoto(x.slot));
-      if (!r.ok) { banner("bad", "Un registro pendiente no se guardó", r.error, null, "qfail"); if (tmp) mapRows(x => x === tmp ? null : x); continue; }
       sent++;
       if (tmp && r.row) { rowMap[tmp] = r.row; save(QMAP, rowMap); mapRows(x => x === tmp ? r.row : x); }
     }
@@ -108,7 +123,14 @@ const shiftRows = (at, delta) => mapRows(r => typeof r !== "number" ? r : delta 
 function renderQueue() {
   try { applyFocus(); } catch (e) {}
   const n = queue.length, b = $("qInfo"); if (!b) return;
-  b.hidden = !n; b.textContent = "";
+  const nf = load(FKEY, []).length;
+  b.hidden = !n && !nf; b.textContent = "";
+  if (nf) {
+    b.append(el("span", "", "⚠ " + nf + (nf === 1 ? " registro no se guardó" : " registros no se guardaron") + " en la hoja. "));
+    const r = el("button", "statusbtn", "Reintentar"); r.onclick = () => retryFailed(); b.appendChild(r);
+    const d = el("button", "statusbtn", "Descartar"); d.onclick = () => { if (d.dataset.sure) { load(FKEY, []).forEach(x => (x.payload.photoSlots || []).forEach(s => A.clearPhoto(s.slot))); save(FKEY, []); renderQueue(); } else { d.dataset.sure = 1; d.textContent = "¿Seguro? Toca otra vez"; } }; b.appendChild(d);
+    if (n) b.append(el("br"));
+  }
   if (!n) return;
   b.append(el("span", "", "⏳ " + n + (n === 1 ? " registro por subir" : " registros por subir") + " · sin señal; se suben solos al volver la conexión. "));
   const x = el("button", "statusbtn", "Subir ahora"); x.onclick = () => flushQueue(); b.appendChild(x);

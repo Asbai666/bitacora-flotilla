@@ -80,11 +80,14 @@ async function iaReview(kind, from, opts) {
   reviewing = true;
   const done = [], pend = [];
   try {
+    // cargas y registros que están en el teléfono y no han llegado a la hoja
+    unsent().forEach(u => pend.push((u.action === "carga" ? "Carga de gasolina" + (u.carga ? " del " + (u.carga.fCarga || "").split("-").reverse().join("/") + " (" + money(num(u.carga.importe)) + ", " + fmt(num(u.carga.litros), 2) + " L)" : "") : "Registro" + (u.date ? " del " + String(u.date).split("-").reverse().join("/") : "")) + (u.kind === "cola" ? ": está en el teléfono esperando señal para subir" : ": no se guardó en la hoja (" + u.error + "); reintenta desde el aviso de registros")));
+    try { const c = load(CKEY, {}); if (c.c_importe || c.c_litros || c.c_folio) pend.push("Carga de gasolina capturada a medias en el teléfono (sin enviar)" + (c.c_fecha ? " del " + c.c_fecha.split("-").reverse().join("/") : "") + ": ábrela en Carga y toca Guardar"); } catch (e) {}
     // 0) revisión y cuadre en la hoja misma (servicio v14): lo editado a mano también se cuadra
     const sv = await rawCall("review", { apply: true });
     if (sv.ok) {
       (sv.fixes || []).forEach(x => { done.push(x); iaLog(x, ""); });
-      (sv.issues || []).filter(x => !/sin asunto|faltan .* km sin registrar/i.test(x)).forEach(x => pend.push(x));
+      (sv.issues || []).filter(x => !/sin asunto|faltan .* km sin registrar|sin registro \(ni/i.test(x)).forEach(x => pend.push(x));
       if ((sv.fixes || []).length) await loadSheet();
     }
     const yday = dloc(Date.now() - 864e5);

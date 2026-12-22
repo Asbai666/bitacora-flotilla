@@ -628,6 +628,8 @@ function isoTz_(v, tz) {
   const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : '';
 }
+function llc_(t) { const m = String(t || '').match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/); return m ? [+m[1], +m[2]] : null; }
+function distKm_(p1, p2) { const r = x => x * Math.PI / 180, a = Math.sin(r(p2[0] - p1[0]) / 2) ** 2 + Math.cos(r(p1[0])) * Math.cos(r(p2[0])) * Math.sin(r(p2[1] - p1[1]) / 2) ** 2; return 2 * 6371 * Math.asin(Math.sqrt(a)); }
 const HOME_RE = /^domicilio( particular)?\b|arrayanes\s*11/i;
 function cuadrar_(sh, opts) {
   opts = opts || {}; const tz = opts.tz || Session.getScriptTimeZone();
@@ -669,7 +671,12 @@ function cuadrar_(sh, opts) {
         else if (ki > pf) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): faltan ' + (ki - pf) + ' km sin registrar desde la fila ' + (F + p));
         else issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): el km retrocede (' + pf + ' → ' + ki + ')');
       }
-      if (same && v[p][13] && r[11] !== v[p][13] && !/DESCANSO/i.test(r[9])) { set(i, 11, v[p][13]); set(i, 12, v[p][14], 'sale de donde llegó el tramo anterior (' + String(v[p][13]).slice(0, 40) + ')'); }
+      if (same && v[p][13] && r[11] !== v[p][13] && !/DESCANSO/i.test(r[9])) {
+        // solo si los km del tramo alcanzan para ir de donde llegó el anterior a donde llega este; si no, se avisa
+        const pa = llc_(v[p][14]), ca = llc_(r[14]), km = num_(r[7]) - num_(v[i][6]);
+        if (!pa || !ca || isNaN(km) || km >= distKm_(pa, ca) * 0.9) { set(i, 11, v[p][13]); set(i, 12, v[p][14], 'sale de donde llegó el tramo anterior (' + String(v[p][13]).slice(0, 40) + ')'); }
+        else issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): sale de "' + String(r[11]).slice(0, 30) + '" pero el tramo anterior llegó a "' + String(v[p][13]).slice(0, 30) + '"; revisa cuál de los dos lugares es el correcto');
+      }
     }
     const ki2 = num_(v[i][6]);
     if (ki2 !== '' && kf !== '' && kf < ki2) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): km final menor que el inicial');
@@ -678,6 +685,48 @@ function cuadrar_(sh, opts) {
     if (/AJUSTE/i.test(r[9])) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): dice "ajuste de odómetro"');
     if (kf !== '' || ki2 !== '') p = i;
   });
+  // km contra la distancia entre los lugares: no se puede recorrer menos que la línea recta
+  const ll = llc_, dist = distKm_;
+  v.forEach((r, i) => { const a = ll(r[12]), b = ll(r[14]), ki = num_(r[6]), kf = num_(r[7]); if (!a || !b || ki === '' || kf === '') return; const dd = dist(a, b), km = kf - ki;
+    if (dd >= 2 && km < dd * 0.9) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): de "' + String(r[11]).slice(0, 30) + '" a "' + String(r[13]).slice(0, 30) + '" hay ' + dd.toFixed(1) + ' km en línea recta y la fila tiene ' + km + ' km'); });
+  // 5) fechas: fuera del mes, días del mes sin registro, un mismo día partido en dos bloques
+  const seen = {}, order = [];
+  v.forEach((r, i) => { const d = fd(i); if (!rowFilled_(r) || !d) return; if (seen[d] != null && order[order.length - 1] !== d) issues.push('Fecha ' + d.split('-').reverse().join('/') + ': sus filas están separadas (fila ' + (F + seen[d]) + ' y fila ' + (F + i) + ')'); if (seen[d] == null) { seen[d] = i; order.push(d); } else if (order[order.length - 1] !== d) order.push(d); });
+  const days = Object.keys(seen).sort();
+  if (days.length) {
+    const mo = days[Math.floor(days.length / 2)].slice(0, 7);
+    days.filter(d => d.slice(0, 7) !== mo).forEach(d => issues.push('Fecha ' + d.split('-').reverse().join('/') + ': no es del mes de la bitácora'));
+    const today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), [yy, mm] = mo.split('-').map(Number), nd = new Date(yy, mm, 0).getDate();
+    for (let k = 1; k <= nd; k++) { const d = mo + '-' + ('0' + k).slice(-2); if (d > today) break; if (seen[d] == null) issues.push('Día ' + ('0' + k).slice(-2) + '/' + ('0' + mm).slice(-2) + ': sin registro (ni recorrido, ni descanso, ni oficina)'); }
+  }
+  // 6) odómetro total: del primer km inicial al último km final contra la suma de km recorridos
+  let first = '', lastKm = '', sum = 0;
+  v.forEach(r => { if (!rowFilled_(r)) return; const a = num_(r[6]), b = num_(r[7]); if (a !== '' && first === '') first = a; if (b !== '') lastKm = b; if (a !== '' && b !== '') sum += b - a; });
+  if (first !== '' && lastKm !== '' && lastKm - first !== sum) issues.push('Odómetro: del ' + first + ' al ' + lastKm + ' son ' + (lastKm - first) + ' km, pero los tramos suman ' + sum + ' km (' + Math.abs(lastKm - first - sum) + ' km ' + (lastKm - first > sum ? 'sin registrar' : 'de más') + ')');
+  // 7) cargas de combustible contra sus pestañas de Evidencia: número, fecha, litros, importe, odómetro
+  const cg = []; v.forEach((r, i) => { if (num_(r[2]) !== '' && num_(r[2]) > 0) cg.push(i); });
+  cg.forEach((i, k) => { if (String(v[i][0]).trim() && String(v[i][0]).trim() !== String(k + 1)) issues.push('Fila ' + (F + i) + ': la carga es la ' + (k + 1) + 'ª del mes pero dice No. ' + v[i][0]); });
+  try {
+    const ss = sh.getParent(), evs = ss.getSheets().map(t => t.getName()).filter(n => /^\d+a Evidencia$/.test(n)).sort((a, b) => parseInt(a) - parseInt(b));
+    evs.forEach(n => {
+      const k = parseInt(n), t = ss.getSheetByName(n), ev = t.getRange(1, 1, 30, 10).getValues();
+      const lit = num_(ev[3][8]), imp = num_(ev[3][9]), cm = String((ev.find(x => /^COMENTARIOS/i.test(x[0])) || [])[1] || ''), fe = String(ev[4][8] || '');
+      const filled = lit !== '' || imp !== '' || cm;
+      const i = cg[k - 1];
+      if (!filled && i == null) return;
+      if (filled && i == null) { issues.push(n + ': tiene una carga (' + (fe || cm.slice(0, 60)) + ') que no está en la Bitácora'); return; }
+      if (!filled) { issues.push('Fila ' + (F + i) + ': la carga ' + k + ' no tiene su evidencia en "' + n + '"'); return; }
+      const r = v[i], fr = isoTz_(r[1], tz) || fd(i), fev = isoTz_(fe.split(' ')[0], tz);
+      if (fev && fr && fev !== fr) issues.push('Carga ' + k + ' (fila ' + (F + i) + '): la fecha de la carga es ' + fr.split('-').reverse().join('/') + ' y el ticket dice ' + fe);
+      if (lit !== '' && num_(r[3]) !== '' && Math.abs(lit - num_(r[3])) > 0.01) issues.push('Carga ' + k + ': litros ' + r[3] + ' en la Bitácora y ' + lit + ' en la evidencia');
+      if (imp !== '' && Math.abs(imp - num_(r[2])) > 0.01) issues.push('Carga ' + k + ': importe ' + r[2] + ' en la Bitácora y ' + imp + ' en la evidencia');
+      const od = +(cm.match(/Od[oó]metro:\s*(\d+)/) || [])[1];
+      if (od && num_(r[7]) !== '' && od !== num_(r[7]) && od !== num_(r[6])) issues.push('Carga ' + k + ' (fila ' + (F + i) + '): el odómetro de la carga es ' + od + ' km y la fila va de ' + r[6] + ' a ' + r[7]);
+    });
+    if (cg.length > evs.length) issues.push('Hay ' + cg.length + ' cargas y solo ' + evs.length + ' pestañas de Evidencia');
+  } catch (x) { }
+  // rendimiento entre cargas fuera de lo normal (menos de 8 o más de 25 km por litro)
+  for (let k = 1; k < cg.length; k++) { const a = num_(v[cg[k - 1]][7]), b = num_(v[cg[k]][7]), l = num_(v[cg[k - 1]][3]); if (a !== '' && b !== '' && l > 0) { const kml = (b - a) / l; if (kml > 25 || kml < 8) issues.push('Entre la carga ' + k + ' y la ' + (k + 1) + ' se recorrieron ' + (b - a) + ' km con ' + l + ' L (' + kml.toFixed(1) + ' km/L): revisa km o litros'); } }
   if (opts.apply) { fixTotals_(sh); SpreadsheetApp.flush(); }
   return { fixes, issues };
 }

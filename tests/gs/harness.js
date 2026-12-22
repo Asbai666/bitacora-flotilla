@@ -25,7 +25,7 @@ Sheet.prototype = {
   insertRowBefore(r) { this.insertRowsBefore(r, 1); },
   insertRowsAfter(r, n) { this.insertRowsBefore(r + 1, n); },
   deleteRow(r) { this.d.splice(r - 1, 1); },
-  getRowHeight() { return 21; }, setRowHeight() {}, getName() { return 'Bitácora'; }
+  getRowHeight() { return 21; }, setRowHeight() {}, getName() { return 'Bitácora'; }, getParent() { return this.ss; }
 };
 function load(rows, extra) {
   const d = Array.from({ length: 8 }, blankRow);
@@ -40,8 +40,10 @@ function load(rows, extra) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 1 } }
   };
-  Object.assign(ctx, extra || {});
-  const ss = { getSheetByName: () => sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
+  Object.assign(ctx, extra || {}); delete ctx.__ev;
+  const evs = Object.entries((extra || {}).__ev || {}).map(([n, rows]) => { const t = new Sheet(rows.map(r => r.concat(Array(15).fill('')).slice(0, 15))); t.getName = () => n; return t; });
+  const ss = { getSheets: () => [sh].concat(evs), getSheetByName: n => evs.find(t => t.getName() === n) || sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
+  sh.ss = ss; evs.forEach(t => t.ss = ss);
   const code = fs.readFileSync(process.argv[2], 'utf8');
   const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION, cuadrar_ };');
   const api = fn(...Object.values(ctx));
