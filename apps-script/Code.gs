@@ -48,7 +48,7 @@ function doPost(e) {
     CTX = req.key ? user_(req.key) : null;      // sin clave: apps anteriores del coordinador → bitácora original
     if (CTX && ['save', 'saveMany', 'saveDay', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
     switch (req.action) {
-      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 12, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
+      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: SERVICE_VERSION, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
       case 'insert': return json_(insert_(req));
       case 'team':   return json_(team_());
       case 'xlsx':   return json_(xlsx_(req));
@@ -57,6 +57,7 @@ function doPost(e) {
       case 'saveMany': return json_(saveMany_(req));
       case 'saveDay': return json_(saveDay_(req));
       case 'state':  return json_(state_(req));
+      case 'selfUpdate': return json_(selfUpdate_(req));
       case 'save':   return json_(save_(req));
       case 'rest':   return json_(rest_(req));
       case 'delete': return json_(del_(req));
@@ -612,7 +613,56 @@ function xlsx_(req) {
 
 // Ejecuta esta función una vez desde el editor (botón ▶ Ejecutar) para dar los permisos
 // (exportar a Excel y crear/compartir las bitácoras de los usuarios). También deja lista la plantilla.
+// ---------- autoactualización (v13) ----------
+// La app del coordinador pide actualizar cuando hay una versión nueva del servicio. El código se descarga del
+// repositorio de la app (siempre el mismo, nunca uno que mande la app), se sube a este proyecto, se crea una
+// versión y la implementación /exec que usa la app pasa a esa versión. Si algo falla antes del último paso,
+// la app sigue usando la versión actual.
+// Una sola vez: API de Apps Script activada (script.google.com/home/usersettings), manifiesto appsscript.json con
+// los permisos script.projects y script.deployments, y ejecutar "autorizar".
+const SERVICE_VERSION = 13;
+const UPDATE_SOURCE = 'https://raw.githubusercontent.com/Asbai666/bitacora-flotilla/main/apps-script/Code.gs';
+function api_(method, path, body) {
+  const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/' + path, {
+    method: method, contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: body ? JSON.stringify(body) : undefined
+  });
+  const code = r.getResponseCode(), txt = r.getContentText();
+  if (code >= 300) {
+    if (/has not been used|is disabled|SERVICE_DISABLED|User has not enabled/i.test(txt)) throw new Error('API_OFF: Activa la API de Google Apps Script en script.google.com/home/usersettings');
+    if (code === 403 || /insufficient|scope/i.test(txt)) throw new Error('PERMISO: Falta el permiso para actualizar el proyecto: revisa appsscript.json y ejecuta "autorizar" una vez');
+    throw new Error('Apps Script API ' + code + ': ' + txt.slice(0, 200));
+  }
+  return txt ? JSON.parse(txt) : {};
+}
+function selfUpdate_(req) {
+  if (!isOwner_()) throw new Error('Solo el coordinador puede actualizar el servicio');
+  const dep = String(req.deploymentId || '');
+  if (!/^[\w-]{20,}$/.test(dep)) throw new Error('Implementación no válida');
+  const src = UrlFetchApp.fetch(UPDATE_SOURCE, { muteHttpExceptions: true });
+  if (src.getResponseCode() !== 200) throw new Error('No se pudo descargar el código nuevo (' + src.getResponseCode() + ')');
+  const code = src.getContentText();
+  const m = code.match(/const SERVICE_VERSION = (\d+);/);
+  const nueva = m ? Number(m[1]) : 0;
+  if (!nueva || code.indexOf('FIN DEL CÓDIGO') < 0 || code.indexOf('function doPost') < 0) throw new Error('El código descargado no parece completo; no se tocó nada');
+  if (nueva <= SERVICE_VERSION && !req.force) return { ok: true, updated: false, version: SERVICE_VERSION };
+  const id = ScriptApp.getScriptId();
+  const content = api_('get', 'projects/' + id + '/content');
+  const files = content.files || [];
+  const main = files.find(f => f.type === 'SERVER_JS' && /^C(ó|o)digo$|^Code$/i.test(f.name)) || files.find(f => f.type === 'SERVER_JS');
+  if (!main) throw new Error('No se encontró el archivo de código del proyecto');
+  main.source = code;
+  api_('put', 'projects/' + id + '/content', { files: files.map(f => ({ name: f.name, type: f.type, source: f.source })) });
+  const ver = api_('post', 'projects/' + id + '/versions', { description: 'Bitácora Flotilla servicio v' + nueva + ' (autoactualización)' });
+  const d = api_('get', 'projects/' + id + '/deployments/' + dep);
+  if (!d || !d.deploymentId) throw new Error('No se encontró la implementación de la app');
+  api_('put', 'projects/' + id + '/deployments/' + dep, { deploymentConfig: { scriptId: id, versionNumber: ver.versionNumber, manifestFileName: 'appsscript', description: 'Bitácora Flotilla v' + nueva } });
+  return { ok: true, updated: true, from: SERVICE_VERSION, version: nueva, versionNumber: ver.versionNumber };
+}
+
 function autorizar() {
+  ScriptApp.getOAuthToken(); UrlFetchApp.fetch(UPDATE_SOURCE, { muteHttpExceptions: true });
+  try { api_('get', 'projects/' + ScriptApp.getScriptId()); Logger.log('Autoactualización lista'); } catch (e) { Logger.log('Autoactualización: ' + e.message); }
   const r = xlsx_();
   const t = template_();
   registry_();
@@ -889,5 +939,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v12 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v13 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.

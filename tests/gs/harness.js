@@ -23,7 +23,7 @@ Sheet.prototype = {
   deleteRow(r) { this.d.splice(r - 1, 1); },
   getRowHeight() { return 21; }, setRowHeight() {}, getName() { return 'Bitácora'; }
 };
-function load(rows) {
+function load(rows, extra) {
   const d = Array.from({ length: 8 }, blankRow);
   rows.forEach(r => d.push(r));
   const tot = blankRow(); tot[1] = 'TOTAL'; d.push(tot); d.push(blankRow());
@@ -35,9 +35,10 @@ function load(rows) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 1 } }
   };
+  Object.assign(ctx, extra || {});
   const ss = { getSheetByName: () => sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
   const code = fs.readFileSync(process.argv[2], 'utf8');
-  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_ };');
+  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION };');
   const api = fn(...Object.values(ctx));
   return { sh, api };
 }

@@ -23,7 +23,9 @@ jobs:
           node --check app/src/main/assets/app.js
           cp apps-script/Code.gs /tmp/Code.js && node --check /tmp/Code.js
       - name: Probar el servicio de Google con una hoja simulada
-        run: node tests/gs/t_saveday.js apps-script/Code.gs
+        run: |
+          node tests/gs/t_saveday.js apps-script/Code.gs
+          node tests/gs/t_selfupdate.js apps-script/Code.gs
       - name: Instalar navegador de pruebas
         run: |
           pip install playwright
@@ -53,8 +55,8 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.4.${{ github.run_number }}
-          name: Bitácora Flotilla 5.4 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
-          body: "Bitácora Flotilla 5.4 · por Asbai Jiménez (AJM). Diseño nuevo (tablero moderno oscuro), calendario y agenda en la Bitácora, días atrasados con la Cronología de Google Maps, descanso y apoyo en oficina sin movimiento del vehículo, sin filas de ajuste de odómetro, revisión automática diaria y semanal con aprendizaje de lugares, asuntos y km, cargas de gasolina en el día que ocurrieron, pestaña Pendientes con asistente de días atrasados (GPS del teléfono, descanso, captura manual con km repartidos), editor de día completo, bitácora agrupada por día. Funciona con el servicio de Google que ya tienes (v9 en adelante); con la v11 es más rápido."
+          tag_name: v5.5.${{ github.run_number }}
+          name: Bitácora Flotilla 5.5 · por Asbai Jiménez (AJM) · ${{ github.run_number }}
+          body: "Bitácora Flotilla 5.5 · por Asbai Jiménez (AJM). Diseño nuevo (tablero moderno oscuro), calendario y agenda en la Bitácora, días atrasados con la Cronología de Google Maps, descanso y apoyo en oficina sin movimiento del vehículo, sin filas de ajuste de odómetro, revisión automática diaria y semanal con aprendizaje de lugares, asuntos y km, cargas de gasolina en el día que ocurrieron, servicio de Google que se actualiza solo (v13), pestaña Pendientes con asistente de días atrasados (GPS del teléfono, descanso, captura manual con km repartidos), editor de día completo, bitácora agrupada por día. Funciona con el servicio de Google que ya tienes (v9 en adelante); con la v11 es más rápido."
           files: BitacoraFlotilla.apk
           make_latest: true

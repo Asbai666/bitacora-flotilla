@@ -196,4 +196,36 @@ function renderIA() {
   const b1 = el("button", "primary small", "Revisar ahora"); b1.onclick = async () => { b1.disabled = true; b1.textContent = "Revisando…"; const r = await iaReview("diaria", dloc(Date.now() - 31 * 864e5), { manual: true }); b1.disabled = false; b1.textContent = "Revisar ahora"; reviewBanner(r || { done: [], pend: [] }, "Revisión de la bitácora"); if (r && !r.done.length && !r.pend.length) banner("ok", "Revisión de la bitácora", "Todo cuadra.", null, "ia-diaria"); renderIA(); };
   const b2 = el("button", "ghost small", auto ? "Apagar correcciones automáticas" : "Encender correcciones automáticas"); b2.onclick = () => { localStorage.setItem("bitacora-ia-auto", auto ? "false" : "true"); renderIA(); };
   a.append(b1, b2); box.appendChild(a);
+  const sv = load(SVKEY, {});
+  box.appendChild(el("div", "hint", "Servicio de Google: " + (sv.version ? "versión " + sv.version : "—") + (sv.error ? " · " + sv.error : " · se actualiza solo")));
+  const b3 = el("button", "ghost small", "Buscar actualización del servicio"); b3.onclick = async () => { b3.disabled = true; b3.textContent = "Buscando…"; await serviceAutoUpdate(true); };
+  box.appendChild(b3);
+}
+
+// ---------- autoactualización del servicio de Google ----------
+// Una vez al día, en el teléfono del coordinador, se le pide al servicio que se actualice solo desde el código
+// publicado de la app (servicio v13 en adelante). Si el servicio todavía no tiene esa función, se avisa una vez.
+const SVKEY = "bitacora-servicio";
+async function serviceAutoUpdate(manual) {
+  if (!cfg.registered || !cfg.scriptUrl) return null;
+  const st = load(SVKEY, {});
+  if (!manual && st.day === today()) return null;
+  const ping = await rawCall("ping", {});
+  if (!ping.ok) return null;
+  st.day = today(); st.version = ping.version || st.version; save(SVKEY, st);
+  if (!ping.owner) return null;
+  const dep = (cfg.scriptUrl.match(/\/s\/([\w-]+)\/exec/) || [])[1];
+  const u = await rawCall("selfUpdate", { deploymentId: dep });
+  if (u.ok) {
+    st.version = u.version; st.error = ""; save(SVKEY, st);
+    if (u.updated) banner("ok", "Servicio de Google actualizado", "Pasó de la versión " + u.from + " a la " + u.version + " solo. No tienes que hacer nada.", null, "svc");
+    else if (manual) banner("ok", "El servicio de Google está al día", "Versión " + u.version + ".", null, "svc");
+  } else {
+    const old = /versi[oó]n anterior|desconocida/i.test(u.error || "");
+    st.error = old ? "Tu servicio es la versión " + (ping.version || "anterior") + ": instala una vez la 13 para que se actualice solo." : (u.error || "").replace(/^(API_OFF|PERMISO): /, "");
+    save(SVKEY, st);
+    if (manual || !st.warned || st.warned !== st.error) { st.warned = st.error; save(SVKEY, st); banner("alert", "La autoactualización del servicio necesita un paso", st.error, null, "svc"); }
+  }
+  renderIA();
+  return u;
 }

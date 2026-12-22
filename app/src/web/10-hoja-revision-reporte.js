@@ -17,7 +17,7 @@ async function loadSheet() {
   syncDayFromSheet();
   renderList(); renderToday(); renderExport(); renderPendientes();
   // revisión automática (diaria y semanal) una vez por sesión, después de leer la hoja
-  if (!window.__iaRan && cfg.registered) { window.__iaRan = true; setTimeout(() => { if (!flow && !registering) iaAuto(); else window.__iaRan = false; }, 3000); }
+  if (!window.__iaRan && cfg.registered) { window.__iaRan = true; setTimeout(() => { if (!flow && !registering) iaAuto().then(() => serviceAutoUpdate()); else window.__iaRan = false; }, 3000); }
   remindFactura();
 }
 

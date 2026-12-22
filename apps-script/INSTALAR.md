@@ -85,3 +85,11 @@ Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la 
   Con `replace` quita antes las filas de ese día; si alguna trae una carga de combustible, no toca nada.
 - Probado con una hoja simulada: `node tests/gs/t_saveday.js apps-script/Code.gs`.
 Pega el nuevo `Code.gs` y crea una **Nueva versión** de la implementación (la dirección /exec no cambia).
+
+## Versión 13 (app 5.5): autoactualización
+
+Una sola vez: API de Apps Script activada (script.google.com/home/usersettings), pegar `Code.gs`, reemplazar
+`appsscript.json` por el de esta carpeta (permisos script.projects y script.deployments), ejecutar `autorizar` y
+crear una Nueva versión. Después, la app del coordinador pide `selfUpdate` una vez al día: el servicio descarga
+`apps-script/Code.gs` de la rama main de este repositorio, lo sube al proyecto, crea una versión y mueve a ella la
+implementación /exec. Si la versión publicada es la misma, no toca nada.
