@@ -223,6 +223,8 @@ async function serviceAutoUpdate(manual) {
   const ping = await rawCall("ping", {});
   if (!ping.ok) return null;
   st.day = today(); st.version = ping.version || st.version; save(SVKEY, st);
+  // respaldo de la exportación nocturna a Google Earth (v15): una vez al día, el recorrido de ayer a Drive
+  if ((ping.version || 0) >= 15) { const y = new Date(Date.now() - 864e5), p = n => ("0" + n).slice(-2); rawCall("earth", { date: y.getFullYear() + "-" + p(y.getMonth() + 1) + "-" + p(y.getDate()) }).catch(() => {}); }
   if (!ping.owner) return null;
   const dep = (cfg.scriptUrl.match(/\/s\/([\w-]+)\/exec/) || [])[1];
   const u = await rawCall("selfUpdate", { deploymentId: dep });

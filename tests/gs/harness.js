@@ -45,7 +45,7 @@ function load(rows, extra) {
   const ss = { getSheets: () => [sh].concat(evs), getSheetByName: n => evs.find(t => t.getName() === n) || sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
   sh.ss = ss; evs.forEach(t => t.ss = ss);
   const code = fs.readFileSync(process.argv[2], 'utf8');
-  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION, cuadrar_ };');
+  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION, cuadrar_, earthExport_ };');
   const api = fn(...Object.values(ctx));
   return { sh, api };
 }

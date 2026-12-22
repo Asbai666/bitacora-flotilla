@@ -27,6 +27,7 @@ jobs:
           node tests/gs/t_saveday.js apps-script/Code.gs
           node tests/gs/t_selfupdate.js apps-script/Code.gs
           node tests/gs/t_cuadrar.js apps-script/Code.gs
+          node tests/gs/t_earth.js apps-script/Code.gs
       - name: Instalar navegador de pruebas
         run: |
           pip install playwright

@@ -58,6 +58,7 @@ function doPost(e) {
       case 'saveDay': return json_(saveDay_(req));
       case 'state':  return json_(state_(req));
       case 'selfUpdate': return json_(selfUpdate_(req));
+      case 'earth': return json_(Object.assign({ ok: true }, earthExport_(req.date || '')));
       case 'review': return json_(Object.assign({ ok: true }, cuadrar_(sh_(), { apply: req.apply !== false, tz: ss_().getSpreadsheetTimeZone() })));
       case 'save':   return json_(save_(req));
       case 'rest':   return json_(rest_(req));
@@ -744,6 +745,9 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Bitácora Flotilla')
     .addItem('Revisar y cuadrar la bitácora', 'menuCuadrar')
     .addItem('Solo revisar (sin cambiar nada)', 'menuRevisar')
+    .addSeparator()
+    .addItem('Exportar el mes a Google Earth (KMZ)', 'menuEarth')
+    .addItem('Exportar a Google Earth cada noche', 'activarEarthDiario')
     .addToUi();
 }
 function menuCuadrar() { menuRun_(true); }
@@ -782,6 +786,105 @@ function onEdit(e) {
   } catch (x) { }
 }
 
+// ---------- recorridos para Google Earth (v15) ----------
+// Cada noche (y desde el menú o la app) se guarda en Drive, carpeta "Bitácora Flotilla - Google Earth":
+//   · "Bitácora AAAA-MM-DD.kmz": el día, con sus tramos, paradas, km y el trazo GPS del teléfono si lo hay;
+//   · "Bitácora AAAA-MM (mes).kmz": todo el mes, una carpeta por día (con fecha para la barra de tiempo de Earth).
+// Se abren en Google Earth (web: Proyectos → Nuevo → Importar archivo KML desde Drive; o Earth Pro).
+const EARTH_FOLDER = 'Bitácora Flotilla - Google Earth';
+const xml_ = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function earthFolder_() {
+  const it = DriveApp.getFoldersByName(EARTH_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(EARTH_FOLDER);
+}
+// trazo GPS del día que subió la app ("Recorrido AAAA-MM-DD.kml"), solo puntos de ese día y de este usuario
+function gpsTrack_(iso, nombre, tz) {
+  const pts = [], seen = {};
+  for (let k = 0; k <= 3; k++) {   // un día que quedó abierto guarda los siguientes en el archivo del día en que se abrió
+    const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - k);
+    const f = 'Recorrido ' + Utilities.formatDate(d, tz, 'yyyy-MM-dd') + '.kml';
+    const it = DriveApp.searchFiles('title = "' + f + '" and trashed = false');
+    let best = null;
+    while (it.hasNext()) { const x = it.next(); if (seen[x.getId()]) continue; seen[x.getId()] = 1; if (!best || x.getSize() > best.getSize()) { const t = x.getBlob().getDataAsString(); if (!nombre || t.indexOf(nombre) >= 0) best = { x, t }; } }
+    if (!best) continue;
+    const w = best.t.match(/<when>[^<]+<\/when>/g) || [], c = best.t.match(/<gx:coord>[^<]+<\/gx:coord>/g) || [];
+    let last = null;
+    for (let i = 0; i < Math.min(w.length, c.length); i++) {
+      const when = new Date(w[i].slice(6, -7)); if (Utilities.formatDate(when, tz, 'yyyy-MM-dd') !== iso) continue;
+      const q = c[i].slice(10, -11).trim().split(/\s+/).map(Number);
+      if (last && distKm_([last[1], last[0]], [q[1], q[0]]) < 0.03) continue;   // un punto cada 30 m basta
+      pts.push(q[0] + ',' + q[1] + ',0'); last = q;
+    }
+    if (pts.length) break;
+  }
+  return pts;
+}
+// KML de los días [desde, hasta] con lo que dice la Bitácora
+function earthKml_(desde, hasta, titulo) {
+  const ss = ss_(), sh = sh_(), tz = ss.getSpreadsheetTimeZone(), F = CONFIG.FIRST_ROW, last = lastRow_(sh);
+  const v = last >= F ? sh.getRange(F, 1, last - F + 1, 15).getValues() : [];
+  const nombre = String(sh.getRange('G5').getValue() || '').replace(/^\d+\s*/, '').trim();
+  const dias = {};
+  v.forEach(r => { const d = isoTz_(r[5], tz); if (!d || d < desde || d > hasta || !rowFilled_(r)) return; (dias[d] = dias[d] || []).push(r); });
+  const pin = (n, c, desc, st) => { const p = llc_(c); return p ? '<Placemark><name>' + xml_(n) + '</name><description>' + xml_(desc) + '</description><styleUrl>#' + st + '</styleUrl><Point><coordinates>' + p[1] + ',' + p[0] + ',0</coordinates></Point></Placemark>' : ''; };
+  let out = '', totalKm = 0;
+  Object.keys(dias).sort().forEach(d => {
+    const rows = dias[d], dd = d.split('-').reverse().join('/');
+    let km = 0; rows.forEach(r => { const a = num_(r[6]), b = num_(r[7]); if (a !== '' && b !== '') km += b - a; });
+    totalKm += km;
+    const sinMov = rows.every(r => /DESCANSO|OFICINA|CONTINGENCIA/i.test(r[9]) && num_(r[7]) === num_(r[6]));
+    let f = '<Folder><name>' + dd + ' · ' + km + ' km' + (sinMov ? ' · ' + xml_(rows[0][9]) : '') + '</name><TimeSpan><begin>' + d + 'T00:00:00</begin><end>' + d + 'T23:59:59</end></TimeSpan>';
+    const gps = sinMov ? [] : gpsTrack_(d, nombre, tz);
+    if (gps.length > 1) f += '<Placemark><name>Trazo GPS ' + dd + '</name><styleUrl>#gps</styleUrl><LineString><tessellate>1</tessellate><coordinates>' + gps.join(' ') + '</coordinates></LineString></Placemark>';
+    rows.forEach((r, k) => {
+      const a = llc_(r[12]), b = llc_(r[14]), kmr = (num_(r[7]) !== '' && num_(r[6]) !== '') ? num_(r[7]) - num_(r[6]) : '';
+      const desc = dd + ' · ' + r[9] + '\nDe: ' + r[11] + '\nA: ' + r[13] + '\nOdómetro: ' + r[6] + ' → ' + r[7] + ' (' + kmr + ' km)' + (num_(r[2]) > 0 ? '\nCarga: $' + r[2] + ' · ' + r[3] + ' L' : '');
+      if (a && b && (a[0] !== b[0] || a[1] !== b[1])) f += '<Placemark><name>' + xml_((k + 1) + '. ' + r[9] + ' · ' + kmr + ' km') + '</name><description>' + xml_(desc) + '</description><styleUrl>#' + (gps.length > 1 ? 'tramoGps' : 'tramo') + '</styleUrl><LineString><tessellate>1</tessellate><coordinates>' + a[1] + ',' + a[0] + ',0 ' + b[1] + ',' + b[0] + ',0</coordinates></LineString></Placemark>';
+      if (k === 0) f += pin('Salida · ' + String(r[11]).split(',')[0], r[12], desc, 'inicio');
+      f += pin((k + 1) + '. ' + String(r[13]).split(',')[0], r[14], desc, num_(r[2]) > 0 ? 'carga' : /domicilio/i.test(r[13]) ? 'casa' : 'parada');
+    });
+    out += f + '</Folder>';
+  });
+  const st = (id, icon, color, scale) => '<Style id="' + id + '"><IconStyle><color>' + color + '</color><scale>' + scale + '</scale><Icon><href>http://maps.google.com/mapfiles/kml/' + icon + '</href></Icon></IconStyle></Style>';
+  const kml = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml_(titulo + (nombre ? ' · ' + nombre : '')) + '</name>' +
+    '<description>' + xml_('Bitácora Flotilla · ' + totalKm + ' km según el odómetro. Línea roja: trazo GPS del teléfono; línea amarilla: tramo de la bitácora (en línea recta).') + '</description>' +
+    '<Style id="gps"><LineStyle><color>ff3c3cf0</color><width>4</width></LineStyle></Style><Style id="tramo"><LineStyle><color>ff00d7ff</color><width>3</width></LineStyle></Style><Style id="tramoGps"><LineStyle><color>6600d7ff</color><width>2</width></LineStyle></Style>' +
+    st('inicio', 'paddle/grn-circle.png', 'ffffffff', 1.1) + st('parada', 'paddle/red-circle.png', 'ffffffff', 1) + st('casa', 'paddle/blu-circle.png', 'ffffffff', 1) + st('carga', 'shapes/gas_stations.png', 'ff00d7ff', 1.2) +
+    out + '</Document></kml>';
+  return { kml, km: totalKm, dias: Object.keys(dias).length };
+}
+function guardaKmz_(carpeta, nombre, kml) {
+  const blob = Utilities.zip([Utilities.newBlob(kml, 'application/vnd.google-earth.kml+xml', 'doc.kml')], nombre).setContentType('application/vnd.google-earth.kmz');
+  const it = carpeta.getFilesByName(nombre); while (it.hasNext()) it.next().setTrashed(true);   // se reemplaza el de antes
+  return carpeta.createFile(blob);
+}
+// date: 'AAAA-MM-DD' (por omisión hoy). Guarda el KMZ de ese día y el del mes completo.
+function earthExport_(date) {
+  const tz = ss_().getSpreadsheetTimeZone(), d = date || Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), mes = d.slice(0, 7);
+  const c = earthFolder_(), quien = String(sh_().getRange('G5').getValue() || '').trim(), suf = quien ? ' · ' + quien : '';
+  const dia = earthKml_(d, d, 'Recorrido ' + d.split('-').reverse().join('/'));
+  const fd = dia.dias ? guardaKmz_(c, 'Bitácora ' + d + suf + '.kmz', dia.kml) : null;
+  const m = earthKml_(mes + '-01', mes + '-31', 'Bitácora ' + mes);
+  const fm = guardaKmz_(c, 'Bitácora ' + mes + ' (mes)' + suf + '.kmz', m.kml);
+  return { day: fd ? fd.getUrl() : '', month: fm.getUrl(), folder: c.getUrl(), km: m.km, days: m.dias };
+}
+function menuEarth() {
+  const r = earthExport_('');
+  SpreadsheetApp.getUi().alert('Listo: ' + r.days + ' días, ' + r.km + ' km.\n\nEn tu Drive, carpeta "' + EARTH_FOLDER + '". Ábrelos en Google Earth (Proyectos → Nuevo proyecto → Importar archivo KML → desde Drive).');
+}
+// Exporta cada noche a las 23:00 (y la madrugada siguiente repasa el día anterior por si se capturó tarde)
+function activarEarthDiario() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'earthDiario').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('earthDiario').timeBased().everyDays(1).atHour(23).create();
+  ScriptApp.newTrigger('earthDiario').timeBased().everyDays(1).atHour(6).create();
+  try { SpreadsheetApp.getUi().alert('Listo: cada noche se guarda el recorrido del día en Drive para Google Earth.'); } catch (e) { Logger.log('Exportación diaria a Google Earth activada'); }
+}
+function earthDiario() {
+  const tz = ss_().getSpreadsheetTimeZone(), now = new Date(), h = +Utilities.formatDate(now, tz, 'H');
+  const d = new Date(now.getTime() - (h < 12 ? 864e5 : 0));   // la de la madrugada es para el día anterior
+  earthExport_(Utilities.formatDate(d, tz, 'yyyy-MM-dd'));
+}
+
 // ---------- autoactualización (v13) ----------
 // La app del coordinador pide actualizar cuando hay una versión nueva del servicio. El código se descarga del
 // repositorio de la app (siempre el mismo, nunca uno que mande la app), se sube a este proyecto, se crea una
@@ -789,7 +892,7 @@ function onEdit(e) {
 // la app sigue usando la versión actual.
 // Una sola vez: API de Apps Script activada (script.google.com/home/usersettings), manifiesto appsscript.json con
 // los permisos script.projects y script.deployments, y ejecutar "autorizar".
-const SERVICE_VERSION = 14;
+const SERVICE_VERSION = 15;
 const UPDATE_SOURCE = 'https://raw.githubusercontent.com/Asbai666/bitacora-flotilla/main/apps-script/Code.gs';
 function api_(method, path, body) {
   const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/' + path, {
@@ -832,6 +935,7 @@ function selfUpdate_(req) {
 function autorizar() {
   ScriptApp.getOAuthToken(); UrlFetchApp.fetch(UPDATE_SOURCE, { muteHttpExceptions: true });
   try { api_('get', 'projects/' + ScriptApp.getScriptId()); Logger.log('Autoactualización lista'); } catch (e) { Logger.log('Autoactualización: ' + e.message); }
+  try { activarEarthDiario(); } catch (e) { Logger.log('Google Earth diario: ' + e.message); }
   const r = xlsx_();
   const t = template_();
   registry_();
@@ -1108,5 +1212,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v14 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v15 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.

@@ -100,3 +100,10 @@ implementación /exec. Si la versión publicada es la misma, no toca nada.
 - Al editar la hoja se marcan en rojo km inicial, km final o asunto que no cuadran (no cambia valores).
 - Acción `review` para la revisión diaria de la app. Reglas: el km final es la lectura real; cada tramo del mismo
   día empieza donde terminó el anterior (km y lugar); fechas en orden; fórmula de km recorrido; domicilio uniforme.
+
+## Versión 15: recorridos para Google Earth
+
+- Cada noche (23:00, y a las 6:00 repasa el día anterior) guarda en Drive, carpeta "Bitácora Flotilla - Google Earth",
+  el KMZ del día y el del mes completo: tramos, paradas, km del odómetro, cargas y el trazo GPS del teléfono.
+- Menú de la hoja: *Exportar el mes a Google Earth (KMZ)* y *Exportar a Google Earth cada noche*. Nuevo permiso:
+  script.scriptapp (para el horario), por eso hay que volver a ejecutar `autorizar` una vez.
