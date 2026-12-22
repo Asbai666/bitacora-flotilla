@@ -152,7 +152,7 @@ async function autoRegisterPending(silent) {
       if (n > 1) banner("alert", "Registrando paradas en la hoja… " + (++k) + " de " + n, "Puedes seguir usando la app; al terminar se abre la última para su asunto.", null, "regprog");
       const ini = num(day.entry.kmIni), tk = A.trackKm(day.date, day.tramoStart || 0, s.start);
       const km = Math.round(ini + (tk || 0));
-      const row = await closeTramo(s, km, placeName(s, s.address || coordStr(s.lat, s.lon)), coordStr(s.lat, s.lon), "", [], s.start);
+      const row = await closeTramo(s, km, placeName(s, s.address || coordStr(s.lat, s.lon)), coordStr(s.lat, s.lon), ((x => x && x.sure ? x.asunto : "")(iaAsunto({ lat: s.lat, lon: s.lon }))), [], s.start);
       last = { s, i: o.i, row, km };
     }
   } catch (e) {
@@ -169,7 +169,7 @@ async function registerBatch(list) {
   list.forEach((o, j) => {
     const s = o.s, g = A.trackKm(date, from, s.start), km = Math.round(ini + (g || 0));
     const a = placeName(s, s.address || coordStr(s.lat, s.lon)), aC = coordStr(s.lat, s.lon);
-    const e = Object.assign({}, entry, { kmFin: String(km), a, aC, asunto: "" });
+    const ia = iaAsunto({ lat: s.lat, lon: s.lon }), e = Object.assign({}, entry, { kmFin: String(km), a, aC, asunto: ia && ia.sure ? ia.asunto : "" });
     plan.push({ o, s, g, km, a, aC, e, from, row: j === 0 ? day.row : null });
     entry = { fTras: date, kmIni: String(km), de: a, deC: aC, asunto: "" }; ini = km; from = s.start;
   });

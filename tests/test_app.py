@@ -37,7 +37,7 @@ def open_app(p, rows, extra=None, now=None):
         pg.add_init_script("(()=>{const off=%d-Date.now(),D=Date;class FD extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}};window.Date=FD})()" % int(now.timestamp() * 1000))
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route("**/tile.openstreetmap.org/**", lambda r: r.abort())
-    pg.goto(f"file://{SIM}/index.html"); pg.evaluate("localStorage.clear()")
+    pg.goto(f"file://{SIM}/index.html"); pg.evaluate("localStorage.clear(); localStorage.setItem('bitacora-ia-auto','false')")
     st = {"rows": rows, "stops": [], "km": 10, "route": [[19.64, -99.11], [19.83, -99.21]], "tracking": True}
     st.update(extra or {})
     pg.evaluate("s=>localStorage.setItem('__sim',JSON.stringify(s))", st)
@@ -209,6 +209,48 @@ def t_cronologia(p):
     check("16 guardado entre el 15 y el 18", d16 == [(59412, 59433), (59433, 59437), (59437, 59460)] and [x["fTras"][8:] for x in sorted(rows_of(pg), key=lambda y: y["r"])] == ["15", "15", "16", "16", "16", "18"], d16)
     check("sin errores", not errs, errs); b.close()
 
+def t_inteligencia(p):
+    print("Inteligencia: aprende de la bitácora y la revisa sola")
+    Z = lambda d: "2026-12-%02d" % d
+    H = "Domicilio particular · Casa"; S = "19.832500, -99.212200"
+    rows = [R(9, Z(14), 59000, 59040, "Auditorías a cuadrilla", H, "Salitrillo", aC=S), R(10, Z(14), 59040, 59080, "Regreso a domicilio", "Salitrillo", H, deC=S),
+            R(11, Z(15), 59080, 59120, "Auditorías a cuadrilla", H, "Salitrillo", aC=S), R(12, Z(15), 59120, 59160, "Regreso a domicilio", "Salitrillo", H, deC=S),
+            R(13, Z(16), 59160, 59200, "", H, "Salitrillo", aC=S), R(14, Z(16), 59200, 59240, "Regreso a domicilio", "Salitrillo", H, deC=S),
+            R(15, Z(21), 59320, 59360, "Arranque de operaciones", H, "Zumpango")]
+    t0 = datetime.datetime(2026, 12, 18, 9, 0).timestamp() * 1000
+    days = {Z(18): {"km": 80, "stops": [dict(start=t0 + 3600e3, end=t0 + 4800e3, lat=19.8325, lon=-99.2122, address="Calle 5", open=False, minutes=20),
+                                         dict(start=t0 + 9000e3, end=t0 + 9600e3, lat=19.64691, lon=-99.118062, address="Casa", open=False, minutes=10)],
+                    "kmAt": [[t0 + 3600e3, 40], [t0 + 9000e3, 80]]}}
+    b = p.chromium.launch(); pg = b.new_page(viewport={"width": 400, "height": 860}); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.route("**/tile.openstreetmap.org/**", lambda r: r.abort())
+    now = datetime.datetime(2026, 12, 21, 9, 0)
+    pg.add_init_script("(()=>{const off=%d-Date.now(),D=Date;class FD extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}};window.Date=FD;window.__cfgPatch={workDays:62}})()" % int(now.timestamp() * 1000))
+    pg.goto(f"file://{SIM}/index.html"); pg.evaluate("localStorage.clear()")
+    pg.evaluate("s=>localStorage.setItem('__sim',JSON.stringify(s))", {"rows": rows, "stops": [], "km": 0, "route": [], "tracking": False, "days": days})
+    pg.reload(); pg.wait_for_timeout(9000)
+    got = {x["fTras"][8:]: [] for x in rows_of(pg)}
+    for x in sorted(rows_of(pg), key=lambda y: y["r"]): got[x["fTras"][8:]].append((x["kmIni"], x["kmFin"], x["asunto"]))
+    check("asunto vacío completado con el de siempre en Salitrillo", got["16"][0][2] == "Auditorías a cuadrilla", got.get("16"))
+    check("el 18 se armó solo con el GPS y asuntos aprendidos", got.get("18") == [(59240, 59280, "Auditorías a cuadrilla"), (59280, 59320, "Regreso a domicilio")], got.get("18"))
+    check("el 20 (domingo, sin movimiento) quedó como descanso", got.get("20") == [(59320, 59320, "DÍA DE DESCANSO")], got.get("20"))
+    pg.click("#t-pen"); pg.wait_for_timeout(400)
+    ia = pg.inner_text("#iaCard")
+    check("Pendientes muestra la revisión y lo corregido", "Diaria" in ia and "corrigió sola" in ia, ia[:300])
+    check("km aprendidos entre casa y Salitrillo", pg.evaluate("__iaKm({lat:19.64691,lon:-99.118062}, {lat:19.8325,lon:-99.2122})") == 40, pg.evaluate("__iaKm({lat:19.64691,lon:-99.118062}, {lat:19.8325,lon:-99.2122})"))
+    # carga de un día pasado: va a la fila sugerida de ese día
+    pg.click("#t-reg"); pg.wait_for_timeout(300); pg.click("#btnCargaReg"); pg.wait_for_timeout(400)
+    pg.fill("#c_fecha", Z(15)); pg.dispatch_event("#c_fecha", "input"); pg.wait_for_timeout(200)
+    check("fila sugerida del 15", "(sugerida)" in pg.locator("#c_row option").first.inner_text() and pg.input_value("#c_row") == "11", pg.locator("#c_row option").all_inner_texts())
+    pg.fill("#c_fecha", Z(17)); pg.dispatch_event("#c_fecha", "input"); pg.wait_for_timeout(200)
+    check("día sin recorrido pide capturarlo primero", pg.is_visible("#sheet button:has-text('Capturar el recorrido')") and pg.locator("#sheet .primary.big").is_disabled())
+    pg.fill("#c_fecha", Z(15)); pg.dispatch_event("#c_fecha", "input"); pg.wait_for_timeout(200)
+    pg.fill("#c_importe", "500"); pg.fill("#c_litros", "20.5"); pg.fill("#c_folio", "123")
+    pg.click("#sheet .primary.big"); pg.wait_for_timeout(300)
+    if pg.is_visible("#sheet"): pg.click("#sheet .primary.big"); pg.wait_for_timeout(1500)
+    r11 = [x for x in rows_of(pg) if x["r"] == 11][0]
+    check("carga guardada en la fila del 15", r11.get("importe") == 500 and r11.get("litros") == 20.5 and r11.get("fCarga") == Z(15), {k: r11.get(k) for k in ("importe", "litros", "fCarga")})
+    check("sin errores", not errs, errs); b.close()
+
 def t_sin_ajustes(p):
     print("La bitácora no lleva filas de ajuste de odómetro")
     Z = lambda d: "2026-12-%02d" % d
@@ -259,6 +301,7 @@ def t_sin_vehiculo(p):
     check("sin errores", not errs, errs); b.close()
 
 with sync_playwright() as p:
+    t_inteligencia(p)
     t_sin_ajustes(p)
     t_sin_vehiculo(p)
     t_cronologia(p)

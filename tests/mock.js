@@ -8,7 +8,7 @@ let cfg={registered:true,userKey:"k1",sheetUrl:"x",employee:"65071932",email:"x@
 const cb=(id,o)=>setTimeout(()=>window.__cb(id,JSON.stringify(o)),30);
 const server=(a,p)=>{
  if(a==="read") return {ok:true,state:S.state||null,owner:true,header:{mes:"Diciembre",usuario:"Asbai",placas:"LGG190A",tag:""},rows:S.rows.slice(),lastKm:null,capacity:60};
- if(a==="save"){ let r=p.row; if(!r){ r=9+S.rows.length; } let x=S.rows.find(y=>y.r===r); if(!x){x={r,factura:"",fCarga:"",importe:"",litros:"",ticket:""};S.rows.push(x);} const e=p.entry; Object.assign(x,{fTras:e.fTras,kmIni:e.kmIni===""||e.kmIni==null?"":+e.kmIni,kmFin:e.kmFin===""||e.kmFin==null?"":+e.kmFin,asunto:e.asunto||"",de:e.de||"",deC:e.deC||"",a:e.a||"",aC:e.aC||""}); S.rows.sort((a,b)=>a.r-b.r); keep(); return {ok:true,row:r}; }
+ if(a==="save"){ let r=p.row; if(!r){ r=9+S.rows.length; } let x=S.rows.find(y=>y.r===r); if(!x){x={r,factura:"",fCarga:"",importe:"",litros:"",ticket:""};S.rows.push(x);} const e=p.entry; Object.assign(x,{fTras:e.fTras,kmIni:e.kmIni===""||e.kmIni==null?"":+e.kmIni,kmFin:e.kmFin===""||e.kmFin==null?"":+e.kmFin,asunto:e.asunto||"",de:e.de||"",deC:e.deC||"",a:e.a||"",aC:e.aC||""}); if("importe" in e) Object.assign(x,{factura:e.factura||"",fCarga:e.fCarga||"",importe:e.importe===""?"":+e.importe,litros:e.litros===""?"":+e.litros,ticket:e.ticket||""}); S.rows.sort((a,b)=>a.r-b.r); keep(); return {ok:true,row:r}; }
  if(a==="saveMany"){ const rows=p.items.map(it=>server("save",{row:it.row,entry:it.entry}).row); return {ok:true,rows}; }
  if(a==="state"){ if(p.state){S.state=p.state; keep(); return {ok:true};} return {ok:true,state:S.state||null}; }
  if(a==="save") S.calls.save=(S.calls.save||0)+1;
@@ -20,13 +20,14 @@ const server=(a,p)=>{
    S.rows.splice(at,0,...nuevos); S.rows.forEach((y,i)=>y.r=9+i); keep();
    return {ok:true,rows:nuevos.map(y=>y.r),shifted:at<S.rows.length-nuevos.length};
  }
+ if(a==="carga"){ const c=p.carga; let x=S.rows.find(y=>y.r===p.row); if(!x) return {ok:false,error:"sin fila"}; Object.assign(x,{factura:c.factura||"",fCarga:c.fCarga,importe:+c.importe,litros:+c.litros,ticket:c.folio||""}); keep(); return {ok:true,row:x.r,evidenceTab:"1a Evidencia"}; }
  if(a==="insert"){ S.rows.sort((x,y)=>x.r-y.r); const e=p.entry; const at=S.rows.findIndex(y=>y.r>=p.before); const x={fTras:e.fTras,kmIni:e.kmIni===""?"":+e.kmIni,kmFin:e.kmFin===""?"":+e.kmFin,asunto:e.asunto||"",de:e.de||"",deC:e.deC||"",a:e.a||"",aC:e.aC||"",factura:"",fCarga:"",importe:"",litros:"",ticket:""}; S.rows.splice(at<0?S.rows.length:at,0,x); S.rows.forEach((y,i)=>y.r=9+i); keep(); return {ok:true,row:x.r,shifted:true}; }
  if(a==="delete"){ S.rows=S.rows.filter(y=>y.r!==p.row); S.rows.sort((x,y)=>x.r-y.r).forEach((y,i)=>y.r=9+i); keep(); return {ok:true,shifted:true}; }
  if(a==="rest"){ const r=9+S.rows.length; S.rows.push({r,fTras:p.date,kmIni:p.km,kmFin:p.km,asunto:"DÍA DE DESCANSO",de:"",deC:"",a:"",aC:""}); keep(); return {ok:true,row:r}; }
  return {ok:true};
 };
 window.Android={
- config:()=>JSON.stringify(cfg), setConfig:j=>{Object.assign(cfg,JSON.parse(j))}, setDay:()=>{},
+ config:()=>JSON.stringify(Object.assign(cfg,window.__cfgPatch||{})), setConfig:j=>{Object.assign(cfg,JSON.parse(j))}, setDay:()=>{},
  call:(id,a,j)=>{S.calls[a]=(S.calls[a]||0)+1; cb(id,server(a,JSON.parse(j||"{}")))},
  track:d=>{ if(S.days&&S.days[d]) return JSON.stringify({date:d,points:100,km:S.days[d].km,stops:S.days[d].stops,active:false,trackDate:d}); if(d<T) return JSON.stringify({date:d,points:0,km:0,stops:[],active:false,trackDate:d}); S.calls.track++; let x=0; for(let i=0;i<3e5;i++)x+=Math.sqrt(i); return JSON.stringify({date:d,points:S.route.length,km:S.km,first:0,last:S.route.length?{t:Date.now(),lat:S.route[S.route.length-1][0],lon:S.route[S.route.length-1][1]}:null,stops:S.stops,active:S.tracking,trackDate:T})},
  route:()=>{S.calls.route++; return JSON.stringify(S.route)},

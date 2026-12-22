@@ -74,7 +74,7 @@ function backlog() {
     const open = mine.filter(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
     if (mine.length && !open.length) continue;
     const tl = gps[iso] ? null : tlSummary(iso);
-    if (!mine.length && !isWorkday(iso) && !gps[iso] && !tl) continue;
+    // la bitácora lleva todos los días del mes: los de descanso también (la revisión los marca sola si el odómetro no cambió)
     out.push(Object.assign({ date: iso, kind: mine.length ? "open" : "missing", rows: mine, gps: gps[iso] || null, tl }, dayBounds(iso)));
   }
   // el día que la app tiene abierto de una fecha pasada también es pendiente
@@ -84,6 +84,7 @@ function backlog() {
 
 function renderPendientes() {
   const box = $("backlog"); if (!box) return;
+  renderIA();
   const items = backlog();
   const nAsu = (sheet.rows || []).filter(x => x.kmFin !== "" && !String(x.asunto || "").trim()).length;
   const issues = sheet.loaded ? audit(sheet.rows || []) : [];
@@ -219,7 +220,7 @@ function dayLegs(date, b) {
       const atHome = H && metersBetween(H, s) <= (cfg.stopRadius || 150) * 1.5;
       const g = A.trackKm(date, 0, s.start);
       const kp = knownPlace({ lat: s.lat, lon: s.lon });
-      legs.push({ a: atHome ? homeLabel() : placeName(s, s.address || coordStr(s.lat, s.lon)), aC: atHome ? hc : coordStr(s.lat, s.lon), asunto: atHome ? "Regreso a domicilio" : kp ? kp.asunto : "", km: b.prevEnd !== null ? Math.round(base + g) : null, est: true, time: s.start, home: atHome });
+      legs.push({ a: atHome ? homeLabel() : placeName(s, s.address || coordStr(s.lat, s.lon)), aC: atHome ? hc : coordStr(s.lat, s.lon), asunto: atHome ? "Regreso a domicilio" : (iaAsunto({ lat: s.lat, lon: s.lon }) || {}).sure ? iaAsunto({ lat: s.lat, lon: s.lon }).asunto : kp ? kp.asunto : "", km: b.prevEnd !== null ? Math.round(base + g) : null, est: true, time: s.start, home: atHome });
       lastHome = atHome;
     });
     if (!lastHome) legs.push({ a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.prevEnd !== null ? Math.round(base + (t.km || 0)) : null, est: true, home: true });
@@ -235,7 +236,7 @@ function dayLegs(date, b) {
       acc += l.distM / 1000;
       const kp = knownPlace({ lat: l.lat, lon: l.lon });
       const nm = l.name || l.addr || (kp && kp.a && !/^-?\d/.test(kp.a) ? kp.a : "");
-      return { a: l.home ? homeLabel() : nm, aC: l.home ? hc : coordStr(l.lat, l.lon), lat: l.lat, lon: l.lon, asunto: l.home ? "Regreso a domicilio" : kp ? kp.asunto : "", km: k0 !== null ? Math.round(k0 + acc * f) : null, est: true, time: l.S && isFinite(l.S) ? l.S : null, home: l.home, geo: !l.home && !nm };
+      return { a: l.home ? homeLabel() : nm, aC: l.home ? hc : coordStr(l.lat, l.lon), lat: l.lat, lon: l.lon, asunto: l.home ? "Regreso a domicilio" : (iaAsunto(l) || {}).sure ? iaAsunto(l).asunto : kp ? kp.asunto : "", km: k0 !== null ? Math.round(k0 + acc * f) : null, est: true, time: l.S && isFinite(l.S) ? l.S : null, home: l.home, geo: !l.home && !nm };
     });
     if (gap > 0 && legs.length) legs[legs.length - 1].km = b.nextStart;
     return { src: "cronologia", legs, kmIni: k0, de: stub ? rows[0].de : homeLabel(), deC: stub ? rows[0].deC : hc, tlKm: tot };
@@ -299,12 +300,12 @@ function openDayEditor(date) {
         if (legs[i].km !== null && legs[i].km !== undefined && !legs[i].est) { i++; continue; }
         let j = i; while (j < legs.length - 1 && (legs[j].km === null || legs[j].km === undefined || legs[j].est)) j++;
         const from = i === 0 ? k0 : legs[i - 1].km, to = legs[j].km;
-        const seg = []; for (let k = i; k <= j; k++) seg.push(allC ? Math.max(1, metersBetween(pts[k], pts[k + 1])) : 1);
+        const seg = []; for (let k = i; k <= j; k++) seg.push(allC ? Math.max(0.1, iaKm(pts[k], pts[k + 1]) || 0.1) : 1);
         const tot = seg.reduce((s, v) => s + v, 0); let acc = 0;
         for (let k = i; k < j; k++) { acc += seg[k - i]; legs[k].km = Math.round(from + (to - from) * acc / tot); legs[k].est = true; }
         i = j + 1;
       }
-      draw(); banner("ok", "Km repartidos", allC ? "Según la distancia entre los lugares. Revísalos." : "En partes iguales. Corrígelos si sabes los km reales.", null, "spread");
+      draw(); banner("ok", "Km repartidos", allC ? "Según los km que sueles recorrer entre esos lugares. Revísalos." : "En partes iguales. Corrígelos si sabes los km reales.", null, "spread");
     };
     draw();
     // lugares de la Cronología sin nombre: se busca la dirección y se pone en el campo

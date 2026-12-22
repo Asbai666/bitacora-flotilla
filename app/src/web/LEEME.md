@@ -18,6 +18,7 @@ Los estilos están en `app/src/main/assets/style.css`. La app carga un solo arch
 | 11-equipo-exportar | equipo (coordinador) y exportar XLSX/KML |
 | 12-ajustes-tema | ajustes, registro de usuario, tema |
 | 12p-pendientes | pestaña Pendientes, días atrasados y editor de día completo |
+| 12q-inteligencia | aprendizaje (asuntos por lugar, km entre lugares, tipo de día) y revisión diaria y semanal |
 | 13-arranque | recordatorios, pestañas y arranque |
 
 Después de editar: `python3 tools/build_web.py` (une las partes) y `python3 tests/test_app.py` (pruebas).

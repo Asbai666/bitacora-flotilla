@@ -1020,7 +1020,7 @@ async function autoRegisterPending(silent) {
       if (n > 1) banner("alert", "Registrando paradas en la hoja… " + (++k) + " de " + n, "Puedes seguir usando la app; al terminar se abre la última para su asunto.", null, "regprog");
       const ini = num(day.entry.kmIni), tk = A.trackKm(day.date, day.tramoStart || 0, s.start);
       const km = Math.round(ini + (tk || 0));
-      const row = await closeTramo(s, km, placeName(s, s.address || coordStr(s.lat, s.lon)), coordStr(s.lat, s.lon), "", [], s.start);
+      const row = await closeTramo(s, km, placeName(s, s.address || coordStr(s.lat, s.lon)), coordStr(s.lat, s.lon), ((x => x && x.sure ? x.asunto : "")(iaAsunto({ lat: s.lat, lon: s.lon }))), [], s.start);
       last = { s, i: o.i, row, km };
     }
   } catch (e) {
@@ -1037,7 +1037,7 @@ async function registerBatch(list) {
   list.forEach((o, j) => {
     const s = o.s, g = A.trackKm(date, from, s.start), km = Math.round(ini + (g || 0));
     const a = placeName(s, s.address || coordStr(s.lat, s.lon)), aC = coordStr(s.lat, s.lon);
-    const e = Object.assign({}, entry, { kmFin: String(km), a, aC, asunto: "" });
+    const ia = iaAsunto({ lat: s.lat, lon: s.lon }), e = Object.assign({}, entry, { kmFin: String(km), a, aC, asunto: ia && ia.sure ? ia.asunto : "" });
     plan.push({ o, s, g, km, a, aC, e, from, row: j === 0 ? day.row : null });
     entry = { fTras: date, kmIni: String(km), de: a, deC: aC, asunto: "" }; ini = km; from = s.start;
   });
@@ -1585,15 +1585,25 @@ function updatePump() {
   $("c_pPre").textContent = imp && lit ? (imp / lit).toFixed(2) : "—";
 }
 function saveCargaForm() { const o = {}; CF.forEach(k => { if ($(k)) o[k] = $(k).value; }); if ($("c_row")) o.c_row = $("c_row").value; save(CKEY, o); updatePump(); }
+// Fila sugerida para una carga de cualquier día: la parada en la gasolinería de ese día, si no la primera
+// fila de recorrido sin carga. Una carga de un día pasado se guarda en una fila de ese día, nunca al final.
+function cargaSuggest(date) {
+  const rs = (sheet.rows || []).filter(x => x.fTras === date && !isNoMoveRow(x) && !(+x.importe > 0)).sort((a, b) => a.r - b.r);
+  return rs.find(x => /gasolin/i.test((x.asunto || "") + " " + (x.a || ""))) || rs.find(x => num(x.kmFin) !== null && num(x.kmFin) > num(x.kmIni)) || rs[0] || null;
+}
 function cargaRowOptions(date) {
   const opts = [];
   const isToday = date === day.date && day.stage === "running";
+  const sug = cargaSuggest(date);
+  if (sug && !(isToday && sug.r === day.row)) opts.push({ v: String(sug.r), t: "Fila " + sug.r + " · " + (sug.de || "—") + " → " + (sug.a || "abierto") + " (sugerida)" });
   if (isToday) opts.push({ v: "cur", t: "Tramo en curso" + (day.row ? " (fila " + day.row + ")" : "") + " · desde " + (day.entry.de || "inicio") });
-  (sheet.rows || []).filter(x => x.fTras === date && !/DESCANSO/i.test(x.asunto) && (!isToday || x.r !== day.row)).slice().reverse()
-    .forEach(x => opts.push({ v: String(x.r), t: "Fila " + x.r + " · " + (x.de || "—") + " → " + (x.a || "abierto") + (x.importe ? " · ya tiene carga" : "") }));
-  opts.push({ v: "new", t: "Fila nueva solo para la carga" });
+  (sheet.rows || []).filter(x => x.fTras === date && !isNoMoveRow(x) && (!isToday || x.r !== day.row) && (!sug || x.r !== sug.r)).slice().reverse()
+    .forEach(x => opts.push({ v: String(x.r), t: "Fila " + x.r + " · " + (x.de || "—") + " → " + (x.a || "abierto") + (+x.importe > 0 ? " · ya tiene carga" : "") }));
+  if (date >= today()) opts.push({ v: "new", t: "Fila nueva solo para la carga" });
   return opts;
 }
+// cargas registradas con fecha posterior: su evidencia se recorre una pestaña (servicio v12)
+const laterCargas = date => (sheet.rows || []).filter(x => +x.importe > 0 && (x.fCarga || x.fTras) > date);
 function openCarga() {
   const saved = load(CKEY, {});
   openModal(sh => {
@@ -1606,18 +1616,30 @@ function openCarga() {
     const g1 = el("div", "grid"); g1.append(mk("c_folio", "Folio / # ticket"), mk("c_fecha", "Fecha", "date"), mk("c_hora", "Hora", "time"));
     const g2 = el("div", "grid"); g2.append(mk("c_importe", "Importe ($)", "number", "num"), mk("c_litros", "Litros", "number", "num"));
     const g3 = el("div", "grid"); g3.append(mk("c_km", "Odómetro (km)", "number", "num"), mk("c_factura", "No. factura (opcional)"));
-    const lr = el("label", "", "Guardar en el registro"); const sel = el("select"); sel.id = "c_row"; sel.onchange = saveCargaForm; lr.appendChild(sel);
+    const lr = el("label", "", "Guardar en el registro del día de la carga"); const sel = el("select"); sel.id = "c_row"; sel.onchange = saveCargaForm; lr.appendChild(sel);
+    const dayNote = el("div", "note fuel"); dayNote.hidden = true;
     const err = el("div", "err"); err.hidden = true;
     const ok = el("button", "primary big", "Guardar carga y evidencias"); const no = el("button", "ghost", "Cerrar"); no.onclick = closeModal;
     const clear = el("button", "ghost", "Limpiar"); clear.onclick = () => { save(CKEY, {}); ["ticket", "ticketCar", "odoCarga", "extra"].forEach(k => { delete day.photos[k]; A.clearPhoto(k); }); persist(); openCarga(); };
-    sh.append(g1, g2, g3, lr, err, ok);
+    sh.append(g1, g2, g3, lr, dayNote, err, ok);
     const act = el("div", "actions"); act.append(clear, no); sh.appendChild(act);
     function fillRows() {
       const d = $("c_fecha").value || today(); const prev = sel.value || saved.c_row;
       sel.textContent = ""; const opts = cargaRowOptions(d);
       opts.forEach(o => { const op = el("option", "", o.t); op.value = o.v; sel.appendChild(op); });
-      if (prev && /^\d+$/.test(prev) && !opts.some(o => o.v === prev)) { const op = el("option", "", "Fila " + prev + " · parada recién guardada"); op.value = prev; sel.insertBefore(op, sel.firstChild); }
-      if (opts.some(o => o.v === prev) || (prev && /^\d+$/.test(prev))) sel.value = prev;
+      // una parada recién guardada que la hoja todavía no muestra (solo si no es una fila conocida de otro día)
+      if (prev && /^\d+$/.test(prev) && !opts.some(o => o.v === prev) && !(sheet.rows || []).some(x => String(x.r) === prev)) { const op = el("option", "", "Fila " + prev + " · parada recién guardada"); op.value = prev; sel.insertBefore(op, sel.firstChild); }
+      if (opts.some(o => o.v === prev) || [...sel.options].some(o => o.value === prev)) sel.value = prev;
+      if (!prev || !opts.some(o => o.v === prev)) sel.selectedIndex = 0;
+      // un día pasado sin recorrido en la bitácora: primero se captura ese día
+      dayNote.textContent = ""; dayNote.hidden = opts.length > 0;
+      lr.hidden = !opts.length; ok.disabled = !opts.length;
+      if (!opts.length) {
+        dayNote.appendChild(el("div", "", "El " + fechaLarga(d) + " no tiene recorrido en la bitácora. Una carga va en el registro del día en que ocurrió: captura primero el recorrido de ese día."));
+        const b = el("button", "primary small", "Capturar el recorrido del " + fechaCorta(d)); b.onclick = () => { saveCargaForm(); closeModal(); openDayEditor(d); }; dayNote.appendChild(b);
+      } else if (laterCargas(d).length) {
+        dayNote.hidden = false; dayNote.appendChild(el("div", "", "Hay " + laterCargas(d).length + (laterCargas(d).length === 1 ? " carga posterior" : " cargas posteriores") + " ya registradas: sus pestañas de evidencia se recorren una para que esta quede en su lugar por fecha."));
+      }
     }
     if (!$("c_fecha").value) $("c_fecha").value = today();
     fillRows();
@@ -1637,6 +1659,19 @@ function openCarga() {
         else if (choice !== "new") row = Number(choice);
         const carga = { folio: v("c_folio"), fCarga: v("c_fecha"), hora: v("c_hora"), importe: v("c_importe"), litros: v("c_litros"), factura: v("c_factura"), km: v("c_km") };
         const slots = slotsToSend(CARGA_SLOTS);
+        // carga anterior a otras ya registradas: el servicio debe ser v12 para recorrer las pestañas de evidencia;
+        // con uno anterior se guarda la carga en su fila de la bitácora sin tocar la evidencia de las demás
+        if (row && laterCargas(carga.fCarga).length && !(+x0(row).importe > 0)) {
+          const pv = await rawCall("ping", {});
+          if (!(pv.ok && pv.version >= 12)) {
+            const x = x0(row);
+            const r0 = await call("save", { row, entry: Object.assign(rowEntry(x), { factura: carga.factura, fCarga: carga.fCarga, importe: carga.importe, litros: carga.litros, ticket: carga.folio }), keepCarga: true });
+            if (!r0.ok) throw new Error(r0.error);
+            save(CKEY, {}); closeModal(); loadSheet();
+            banner("alert", "Carga guardada en la fila " + row + " de la bitácora", "Sus fotos no se pasaron a una pestaña de Evidencia para no encimarse con la evidencia de las cargas posteriores; eso lo hace el servicio de Google versión 12.", null, "ok");
+            return;
+          }
+        }
         const r = await call("carga", { row, date: v("c_fecha"), carga, photoSlots: slots });
         if (!r.ok) throw new Error(r.error || "Error al guardar la carga");
         markUploaded(slots);
@@ -1649,6 +1684,7 @@ function openCarga() {
   ["ticket", "ticketCar", "odoCarga", "extra"].forEach(drawShot);
   updatePump();
 }
+const x0 = r => (sheet.rows || []).find(x => x.r === r) || {};
 $("btnCargaReg").onclick = () => { if (!cfg.scriptUrl) { banner("bad", "Primero conecta tu hoja", ""); return; } openCarga(); };
 
 // ---------- hoja ----------
@@ -1669,6 +1705,8 @@ async function loadSheet() {
   $("who").textContent = [h.mes, h.usuario].filter(Boolean).join(" · ") || cfg.name;
   syncDayFromSheet();
   renderList(); renderToday(); renderExport(); renderPendientes();
+  // revisión automática (diaria y semanal) una vez por sesión, después de leer la hoja
+  if (!window.__iaRan && cfg.registered) { window.__iaRan = true; setTimeout(() => { if (!flow && !registering) iaAuto(); else window.__iaRan = false; }, 3000); }
   remindFactura();
 }
 
@@ -2367,7 +2405,7 @@ function backlog() {
     const open = mine.filter(x => num(x.kmIni) !== null && num(x.kmFin) === null && !isRestRow(x));
     if (mine.length && !open.length) continue;
     const tl = gps[iso] ? null : tlSummary(iso);
-    if (!mine.length && !isWorkday(iso) && !gps[iso] && !tl) continue;
+    // la bitácora lleva todos los días del mes: los de descanso también (la revisión los marca sola si el odómetro no cambió)
     out.push(Object.assign({ date: iso, kind: mine.length ? "open" : "missing", rows: mine, gps: gps[iso] || null, tl }, dayBounds(iso)));
   }
   // el día que la app tiene abierto de una fecha pasada también es pendiente
@@ -2377,6 +2415,7 @@ function backlog() {
 
 function renderPendientes() {
   const box = $("backlog"); if (!box) return;
+  renderIA();
   const items = backlog();
   const nAsu = (sheet.rows || []).filter(x => x.kmFin !== "" && !String(x.asunto || "").trim()).length;
   const issues = sheet.loaded ? audit(sheet.rows || []) : [];
@@ -2512,7 +2551,7 @@ function dayLegs(date, b) {
       const atHome = H && metersBetween(H, s) <= (cfg.stopRadius || 150) * 1.5;
       const g = A.trackKm(date, 0, s.start);
       const kp = knownPlace({ lat: s.lat, lon: s.lon });
-      legs.push({ a: atHome ? homeLabel() : placeName(s, s.address || coordStr(s.lat, s.lon)), aC: atHome ? hc : coordStr(s.lat, s.lon), asunto: atHome ? "Regreso a domicilio" : kp ? kp.asunto : "", km: b.prevEnd !== null ? Math.round(base + g) : null, est: true, time: s.start, home: atHome });
+      legs.push({ a: atHome ? homeLabel() : placeName(s, s.address || coordStr(s.lat, s.lon)), aC: atHome ? hc : coordStr(s.lat, s.lon), asunto: atHome ? "Regreso a domicilio" : (iaAsunto({ lat: s.lat, lon: s.lon }) || {}).sure ? iaAsunto({ lat: s.lat, lon: s.lon }).asunto : kp ? kp.asunto : "", km: b.prevEnd !== null ? Math.round(base + g) : null, est: true, time: s.start, home: atHome });
       lastHome = atHome;
     });
     if (!lastHome) legs.push({ a: homeLabel(), aC: hc, asunto: "Regreso a domicilio", km: b.prevEnd !== null ? Math.round(base + (t.km || 0)) : null, est: true, home: true });
@@ -2528,7 +2567,7 @@ function dayLegs(date, b) {
       acc += l.distM / 1000;
       const kp = knownPlace({ lat: l.lat, lon: l.lon });
       const nm = l.name || l.addr || (kp && kp.a && !/^-?\d/.test(kp.a) ? kp.a : "");
-      return { a: l.home ? homeLabel() : nm, aC: l.home ? hc : coordStr(l.lat, l.lon), lat: l.lat, lon: l.lon, asunto: l.home ? "Regreso a domicilio" : kp ? kp.asunto : "", km: k0 !== null ? Math.round(k0 + acc * f) : null, est: true, time: l.S && isFinite(l.S) ? l.S : null, home: l.home, geo: !l.home && !nm };
+      return { a: l.home ? homeLabel() : nm, aC: l.home ? hc : coordStr(l.lat, l.lon), lat: l.lat, lon: l.lon, asunto: l.home ? "Regreso a domicilio" : (iaAsunto(l) || {}).sure ? iaAsunto(l).asunto : kp ? kp.asunto : "", km: k0 !== null ? Math.round(k0 + acc * f) : null, est: true, time: l.S && isFinite(l.S) ? l.S : null, home: l.home, geo: !l.home && !nm };
     });
     if (gap > 0 && legs.length) legs[legs.length - 1].km = b.nextStart;
     return { src: "cronologia", legs, kmIni: k0, de: stub ? rows[0].de : homeLabel(), deC: stub ? rows[0].deC : hc, tlKm: tot };
@@ -2592,12 +2631,12 @@ function openDayEditor(date) {
         if (legs[i].km !== null && legs[i].km !== undefined && !legs[i].est) { i++; continue; }
         let j = i; while (j < legs.length - 1 && (legs[j].km === null || legs[j].km === undefined || legs[j].est)) j++;
         const from = i === 0 ? k0 : legs[i - 1].km, to = legs[j].km;
-        const seg = []; for (let k = i; k <= j; k++) seg.push(allC ? Math.max(1, metersBetween(pts[k], pts[k + 1])) : 1);
+        const seg = []; for (let k = i; k <= j; k++) seg.push(allC ? Math.max(0.1, iaKm(pts[k], pts[k + 1]) || 0.1) : 1);
         const tot = seg.reduce((s, v) => s + v, 0); let acc = 0;
         for (let k = i; k < j; k++) { acc += seg[k - i]; legs[k].km = Math.round(from + (to - from) * acc / tot); legs[k].est = true; }
         i = j + 1;
       }
-      draw(); banner("ok", "Km repartidos", allC ? "Según la distancia entre los lugares. Revísalos." : "En partes iguales. Corrígelos si sabes los km reales.", null, "spread");
+      draw(); banner("ok", "Km repartidos", allC ? "Según los km que sueles recorrer entre esos lugares. Revísalos." : "En partes iguales. Corrígelos si sabes los km reales.", null, "spread");
     };
     draw();
     // lugares de la Cronología sin nombre: se busca la dirección y se pone en el campo
@@ -2637,6 +2676,205 @@ function openDayEditor(date) {
       afterDaySaved(date);
     };
   }, "dayedit");
+}
+// ---------- inteligencia: aprende de tu bitácora y la revisa sola ----------
+// Aprende de los registros que ya confirmaste:
+//  · qué asunto usas en cada lugar (y con qué seguridad),
+//  · cuántos km hay por carretera entre tus lugares (y la relación km reales / línea recta),
+//  · qué tipo de día haces cada día de la semana (trabajo, oficina o descanso).
+// Con eso escribe las paradas, propone km al capturar a mano y hace una revisión diaria y otra semanal:
+// corrige sola lo que es seguro (asuntos que siempre usas en ese lugar, coordenadas, días sin movimiento
+// claros, días que el GPS grabó completos) y deja en Pendientes lo que necesita tu decisión.
+const iaOn = () => localStorage.getItem("bitacora-ia-auto") !== "false";   // correcciones automáticas encendidas (por defecto sí)
+const IAKEY = "bitacora-ia", IALOG = "bitacora-ia-log", IAREV = "bitacora-ia-revision";
+const grid = c => c ? (Math.round(c.lat / 0.003) + ":" + Math.round(c.lon / 0.003)) : "";
+const median = a => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+let _model = null, _modelFor = null;
+function iaModel() {
+  if (_modelFor === sheet.rows && _model) return _model;
+  const rows = (sheet.rows || []).filter(x => x.fTras).slice().sort((a, b) => a.fTras < b.fTras ? -1 : a.fTras > b.fTras ? 1 : a.r - b.r);
+  const pairs = {}, ratios = [], week = {};
+  const H = home();
+  rows.forEach(x => {
+    const ki = num(x.kmIni), kf = num(x.kmFin), de = parseC(x.deC) || (isHomeText(x.de) && H ? H : null), a = parseC(x.aC) || (isHomeText(x.a) && H ? H : null);
+    if (ki === null || kf === null || kf < ki || !de || !a || /AJUSTE/i.test(x.asunto || "")) return;
+    const km = kf - ki, k = grid(de) + ">" + grid(a);
+    if (km > 0) { (pairs[k] = pairs[k] || []).push(km); const m = metersBetween(de, a) / 1000; if (m > 0.8 && km < 200) ratios.push(km / m); }
+  });
+  // tipo de día por día de la semana
+  const byDay = {}; rows.forEach(x => { (byDay[x.fTras] = byDay[x.fTras] || []).push(x); });
+  Object.keys(byDay).forEach(d => {
+    const [y, m, dd] = d.split("-").map(Number), w = new Date(y, m - 1, dd).getDay();
+    const k = noMoveKind(byDay[d]) || "trabajo";
+    week[w] = week[w] || {}; week[w][k] = (week[w][k] || 0) + 1;
+  });
+  // lo aprendido en otros meses se guarda en el teléfono y se suma
+  const saved = load(IAKEY, { pairs: {}, week: {} });
+  Object.keys(saved.pairs || {}).forEach(k => { pairs[k] = (pairs[k] || []).concat(saved.pairs[k]).slice(-12); });
+  Object.keys(saved.week || {}).forEach(w => { Object.keys(saved.week[w]).forEach(t => { week[w] = week[w] || {}; week[w][t] = Math.max(week[w][t] || 0, saved.week[w][t]); }); });
+  save(IAKEY, { pairs: Object.fromEntries(Object.entries(pairs).map(([k, v]) => [k, v.slice(-12)])), week, at: Date.now() });
+  _model = { pairs, ratio: median(ratios) || 1.3, week }; _modelFor = sheet.rows;
+  return _model;
+}
+// km por carretera entre dos puntos: lo aprendido para ese par de lugares, o línea recta × la relación aprendida
+function iaKm(a, b) {
+  if (!a || !b) return null;
+  const M = iaModel(), k = M.pairs[grid(a) + ">" + grid(b)] || M.pairs[grid(b) + ">" + grid(a)];
+  return k && k.length ? median(k) : Math.round(metersBetween(a, b) / 1000 * M.ratio * 10) / 10;
+}
+// asunto de un lugar con su seguridad (veces y proporción)
+function iaAsunto(c) {
+  if (!c) return null;
+  const r = cfg.stopRadius || 150, cnt = {};
+  (sheet.rows || []).forEach(x => {
+    const p = parseC(x.aC), t = String(x.asunto || "").trim();
+    if (!p || !t || /^(AJUSTE|DÍA DE DESCANSO|Regreso a domicilio)/i.test(t) || metersBetween(p, c) > r) return;
+    cnt[t] = (cnt[t] || 0) + 1;
+  });
+  const kp = load(PKEY, []).find(p => metersBetween(p, c) <= r);
+  if (kp && kp.asunto) cnt[kp.asunto] = (cnt[kp.asunto] || 0) + (kp.n || 1);
+  const tot = Object.values(cnt).reduce((s, v) => s + v, 0); if (!tot) return null;
+  const best = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+  return { asunto: best, n: cnt[best], share: cnt[best] / tot, sure: cnt[best] >= 2 && cnt[best] / tot >= 0.6 };
+}
+// tipo de día sin vehículo que sueles tener ese día de la semana
+function iaWeekday(iso) {
+  const [y, m, d] = iso.split("-").map(Number), w = iaModel().week[new Date(y, m - 1, d).getDay()] || {};
+  const tot = Object.values(w).reduce((s, v) => s + v, 0), best = Object.keys(w).sort((a, b) => w[b] - w[a])[0];
+  return best && tot ? { kind: best, n: w[best], share: w[best] / tot, sure: w[best] >= 3 && w[best] / tot >= 0.7 } : null;
+}
+
+window.__iaKm = (a, b) => iaKm(a, b);   // para las pruebas automáticas
+
+// ---------- registro de lo que la app corrigió sola ----------
+function iaLog(text, date) { const l = load(IALOG, []); l.unshift({ t: Date.now(), date, text }); save(IALOG, l.slice(0, 60)); }
+
+// ---------- revisión (diaria y semanal) ----------
+// Recorre los días desde `from` hasta ayer. Lo seguro lo hace sola; el resto queda como pendiente.
+let reviewing = false;
+async function iaReview(kind, from, opts) {
+  if (reviewing || !sheet.loaded || !cfg.scriptUrl || queue.length) return null;
+  if (!iaOn() && !(opts && opts.manual)) return null;
+  reviewing = true;
+  const done = [], pend = [];
+  try {
+    const yday = dloc(Date.now() - 864e5);
+    const items = backlog().filter(o => o.date >= from && o.date <= yday);
+    for (const o of items) {
+      // 1) día con recorrido grabado por el teléfono o en la Cronología: se arma solo si todos los asuntos son seguros
+      if (o.kind === "missing" && (o.gps || o.tl)) {
+        const plan = dayLegs(o.date, o);
+        const legs = plan.legs; let ok = legs.length > 0 && plan.kmIni !== null;
+        for (const l of legs) if (!l.home && !l.a && l.lat !== undefined) { const g = await nat("geocode", l.lat, l.lon); if (g && g.address) l.a = g.address; }
+        legs.forEach(l => { if (!l.home) { const s = iaAsunto(parseC(l.aC)); if (s && s.sure) l.asunto = s.asunto; else ok = false; if (!l.a) ok = false; } });
+        if (ok && legs.every(l => l.km !== null && l.km !== undefined)) {
+          let prev = plan.kmIni, de = plan.de, deC = plan.deC; const entries = [];
+          legs.forEach(l => { entries.push({ kmIni: String(prev), kmFin: String(l.km), asunto: l.home ? "Regreso a domicilio" : l.asunto, de, deC, a: l.home ? homeLabel() : l.a, aC: l.aC }); prev = l.km; de = entries[entries.length - 1].a; deC = l.aC; });
+          if (entries.every((e, i) => num(e.kmFin) >= num(e.kmIni))) {
+            const r = await saveDayCompat({ date: o.date, replace: false, entries });
+            if (r.ok) { done.push(fechaDia(o.date) + ": recorrido armado con " + (o.gps ? "el GPS" : "la Cronología") + " (" + entries.length + " filas, " + fmt(prev - plan.kmIni) + " km)"); iaLog("Recorrido armado automáticamente (" + entries.length + " filas)", o.date); continue; }
+          }
+        }
+        pend.push(fechaDia(o.date) + ": recorrido listo para revisar (faltan asuntos)"); continue;
+      }
+      // 2) día sin movimiento claro (el odómetro no cambió y nada se grabó): descanso u oficina
+      if (o.kind === "missing" && o.gap === 0) {
+        const wd = iaWeekday(o.date), kind = !isWorkday(o.date) ? "rest" : wd && wd.sure && wd.kind !== "trabajo" ? wd.kind : null;
+        if (kind) {
+          const r = await saveDayCompat({ date: o.date, replace: false, entries: [noMoveEntry(kind === "oficina" ? "oficina" : "rest", String(o.prevEnd))] });
+          if (r.ok) { done.push(fechaDia(o.date) + ": " + (kind === "oficina" ? "apoyo en oficina" : "descanso") + " (el vehículo no se movió)"); iaLog(kind === "oficina" ? "Marcado como apoyo en oficina" : "Marcado como descanso", o.date); continue; }
+        }
+        pend.push(fechaDia(o.date) + ": sin movimiento, ¿descanso u oficina?"); continue;
+      }
+      pend.push(fechaDia(o.date) + ": " + (o.kind === "open" ? "quedó abierto" : "sin registro") + (o.gap > 0 ? " · " + fmt(o.gap) + " km por capturar" : ""));
+    }
+    if (done.length) await loadSheet();
+    // 3) asuntos vacíos en lugares donde siempre usas el mismo asunto
+    const fill = [];
+    (sheet.rows || []).filter(x => x.fTras >= from && x.fTras <= yday && x.kmFin !== "" && !String(x.asunto || "").trim()).forEach(x => {
+      const s = iaAsunto(parseC(x.aC)); if (s && s.sure) fill.push({ x, asunto: s.asunto });
+    });
+    // 4) coordenadas faltantes del domicilio o de lugares conocidos
+    const H = home();
+    (sheet.rows || []).filter(x => x.fTras >= from && x.fTras <= yday && !isRestRow(x)).forEach(x => {
+      const ch = {};
+      if (!x.deC && x.de && (isHomeText(x.de) && H)) ch.deC = homeCoords();
+      if (!x.aC && x.a && (isHomeText(x.a) && H)) ch.aC = homeCoords();
+      if (Object.keys(ch).length) { const f = fill.find(y => y.x === x); if (f) Object.assign(f, ch); else fill.push(Object.assign({ x }, ch)); }
+    });
+    if (fill.length) {
+      try {
+        await saveRows(fill.map(f => ({ row: f.x.r, entry: Object.assign(rowEntry(f.x), f.asunto ? { asunto: f.asunto } : {}, f.deC ? { deC: f.deC } : {}, f.aC ? { aC: f.aC } : {}) })));
+        const nA = fill.filter(f => f.asunto).length, nC = fill.length - nA;
+        if (nA) done.push(nA + (nA === 1 ? " asunto completado" : " asuntos completados") + " con el que siempre usas en ese lugar");
+        if (nC) done.push(nC + (nC === 1 ? " fila con coordenadas completadas" : " filas con coordenadas completadas"));
+        fill.forEach(f => iaLog(f.asunto ? "Asunto “" + f.asunto + "” en la fila " + f.x.r : "Coordenadas del domicilio en la fila " + f.x.r, f.x.fTras));
+        await loadSheet();
+      } catch (e) { pend.push("No se pudieron completar asuntos: " + e.message); }
+    }
+    // 5) lo que la revisión de la bitácora sigue marcando como error
+    audit(sheet.rows || []).filter(i => i.kind === "bad" && i.x.fTras >= from).forEach(i => pend.push(fechaCorta(i.x.fTras) + ": " + i.title));
+  } finally { reviewing = false; }
+  const res = { kind, from, at: Date.now(), done, pend };
+  const st = load(IAREV, {}); st[kind] = res; save(IAREV, st);
+  renderPendientes();
+  return res;
+}
+function reviewBanner(res, title) {
+  if (!res || (!res.done.length && !res.pend.length)) return;
+  banner(res.pend.length ? "alert" : "ok", title, (res.done.length ? "La app corrigió: " + res.done.join("; ") + ". " : "") + (res.pend.length ? "Falta tu decisión en " + res.pend.length + (res.pend.length === 1 ? " punto." : " puntos.") : "Todo cuadra."),
+    res.pend.length ? [{ label: "Ver pendientes", cls: "primary", run: () => showTab("pen") }, { label: "Después" }] : null, "ia-" + res.kind);
+}
+// semana anterior: lunes a domingo
+const mondayOf = iso => { const [y, m, d] = iso.split("-").map(Number), dt = new Date(y, m - 1, d); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); return dloc(dt.getTime()); };
+function weekSummary(from, to) {
+  const rows = (sheet.rows || []).filter(x => x.fTras >= from && x.fTras <= to);
+  const days = {}; rows.forEach(x => { (days[x.fTras] = days[x.fTras] || []).push(x); });
+  let km = 0, trab = 0, ofi = 0, desc = 0, lit = 0, imp = 0;
+  Object.values(days).forEach(rs => { const k = noMoveKind(rs); if (k === "oficina") ofi++; else if (k) desc++; else trab++; });
+  rows.forEach(x => { const a = num(x.kmIni), b = num(x.kmFin); if (a !== null && b !== null && b >= a) km += b - a; if (+x.litros > 0) { lit += +x.litros; imp += +x.importe || 0; } });
+  return { km, trab, ofi, desc, lit, imp, rend: lit ? km / lit : null };
+}
+// se lanza al leer la hoja: diaria una vez al día (desde el último día revisado), semanal el primer día de la semana
+async function iaAuto() {
+  const st = load(IAREV, {}), t = today();
+  if (!st.diaria || dloc(st.diaria.at) !== t) {
+    const from = st.diaria ? dloc(st.diaria.at - 864e5) : dloc(Date.now() - 7 * 864e5);
+    reviewBanner(await iaReview("diaria", from), "Revisión diaria de la bitácora");
+  }
+  const mon = mondayOf(t), prevMon = dloc(new Date(mon + "T12:00").getTime() - 7 * 864e5);
+  if (!st.semanal || st.semanal.from !== prevMon) {
+    const res = await iaReview("semanal", prevMon);
+    if (res) {
+      const s = weekSummary(prevMon, dloc(new Date(mon + "T12:00").getTime() - 864e5));
+      res.resumen = s; const st2 = load(IAREV, {}); st2.semanal = res; save(IAREV, st2);
+      banner(res.pend.length ? "alert" : "ok", "Revisión semanal (" + fechaCorta(prevMon) + " al " + fechaCorta(dloc(new Date(mon + "T12:00").getTime() - 864e5)) + ")",
+        fmt(s.km) + " km · " + s.trab + " días de recorrido · " + s.ofi + " de oficina · " + s.desc + " de descanso" + (s.lit ? " · " + fmt(s.lit, 1) + " L, " + money(s.imp) : "") + ". " +
+        (res.done.length ? "Corregido: " + res.done.join("; ") + ". " : "") + (res.pend.length ? "Pendiente: " + res.pend.length + "." : "Todo cuadra."),
+        [{ label: "Ver pendientes", cls: "primary", run: () => showTab("pen") }, { label: "Enviar por WhatsApp", run: () => shareSummary("*Bitácora · semana del " + fechaCorta(prevMon) + "*\n" + fmt(s.km) + " km · " + s.trab + " días de recorrido · " + s.ofi + " oficina · " + s.desc + " descanso" + (s.lit ? "\nCombustible: " + fmt(s.lit, 1) + " L · " + money(s.imp) + (s.rend ? " · " + fmt(s.rend, 1) + " km/L" : "") : "")) }], "ia-semanal");
+    }
+  }
+}
+
+// tarjeta en Pendientes: estado de las revisiones, lo que la app corrigió y botones manuales
+function renderIA() {
+  const box = $("iaCard"); if (!box) return;
+  const st = load(IAREV, {}), log = load(IALOG, []), auto = iaOn();
+  box.textContent = "";
+  const h = el("div", "sechead"); h.append(el("h3", "", "Revisión automática"), el("span", "badge " + (auto ? "ok" : ""), auto ? "activa" : "apagada")); box.appendChild(h);
+  const line = (k, t) => { const r = st[k]; box.appendChild(el("div", "hint", t + ": " + (r ? new Date(r.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " · " + r.done.length + " corregido" + (r.done.length === 1 ? "" : "s") + ", " + r.pend.length + " pendiente" + (r.pend.length === 1 ? "" : "s") : "todavía no"))); };
+  line("diaria", "Diaria"); line("semanal", "Semanal");
+  if (st.semanal && st.semanal.resumen) { const s = st.semanal.resumen; box.appendChild(el("div", "hint", "Semana pasada: " + fmt(s.km) + " km · " + s.trab + " recorrido · " + s.ofi + " oficina · " + s.desc + " descanso" + (s.rend ? " · " + fmt(s.rend, 1) + " km/L" : ""))); }
+  if (log.length) {
+    const d = el("details"); d.appendChild(el("summary", "", "Lo que la app corrigió sola (" + log.length + ")"));
+    log.slice(0, 20).forEach(x => d.appendChild(el("div", "hint", fechaCorta(x.date || dloc(x.t)) + " · " + x.text)));
+    box.appendChild(d);
+  }
+  const a = el("div", "actions");
+  const b1 = el("button", "primary small", "Revisar ahora"); b1.onclick = async () => { b1.disabled = true; b1.textContent = "Revisando…"; const r = await iaReview("diaria", dloc(Date.now() - 31 * 864e5), { manual: true }); b1.disabled = false; b1.textContent = "Revisar ahora"; reviewBanner(r || { done: [], pend: [] }, "Revisión de la bitácora"); if (r && !r.done.length && !r.pend.length) banner("ok", "Revisión de la bitácora", "Todo cuadra.", null, "ia-diaria"); renderIA(); };
+  const b2 = el("button", "ghost small", auto ? "Apagar correcciones automáticas" : "Encender correcciones automáticas"); b2.onclick = () => { localStorage.setItem("bitacora-ia-auto", auto ? "false" : "true"); renderIA(); };
+  a.append(b1, b2); box.appendChild(a);
 }
 // ---------- recordatorios dentro de la app ----------
 function checkReminders() {

@@ -48,7 +48,7 @@ function doPost(e) {
     CTX = req.key ? user_(req.key) : null;      // sin clave: apps anteriores del coordinador → bitácora original
     if (CTX && ['save', 'saveMany', 'saveDay', 'carga', 'rest'].indexOf(req.action) >= 0) touch_();
     switch (req.action) {
-      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 11, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
+      case 'ping':   fixTotals_(sh_()); return json_({ ok: true, version: 12, owner: isOwner_(), user: CTX ? { nombre: CTX.nombre, empleado: CTX.emp, sheetUrl: sheetUrl_() } : null });
       case 'insert': return json_(insert_(req));
       case 'team':   return json_(team_());
       case 'xlsx':   return json_(xlsx_(req));
@@ -512,6 +512,7 @@ function carga_(req) {
     if (!blank_(c.km)) sh.getRange(r, 7, 1, 2).setValues([[num_(c.km), num_(c.km)]]);
     sh.getRange(r, 10).setValue('CARGA DE COMBUSTIBLE');
   }
+  const hadCarga = num_(sh.getRange(r, 3).getValue()) !== '' && num_(sh.getRange(r, 3).getValue()) > 0;
   sh.getRange(r, 1, 1, 5).setValues([[c.factura || '', date_(c.fCarga), num_(c.importe), num_(c.litros), c.folio || '']]);
   SpreadsheetApp.flush();
 
@@ -530,6 +531,17 @@ function carga_(req) {
   const cargas = [];
   data.forEach((v, i) => { if (num_(v[0]) !== '' && num_(v[0]) > 0) cargas.push(CONFIG.FIRST_ROW + i); });
   const n = Math.max(1, cargas.indexOf(r) + 1);
+  // carga capturada después de otras más recientes (v12): las pestañas de las cargas posteriores se recorren una
+  // para que cada carga conserve su evidencia, y la de esta carga queda limpia para sus fotos
+  if (!hadCarga && n < cargas.length) {
+    for (let k = cargas.length; k > n; k--) {
+      const src = evidenceTab_(k - 1), dst = evidenceTab_(k);
+      clearEvidence_(dst);
+      src.getRange(1, 1, src.getMaxRows(), src.getMaxColumns()).copyTo(dst.getRange(1, 1));
+      dst.getRange('H2').setValue('CARGA ' + k);
+    }
+    clearEvidence_(evidenceTab_(n)); evidenceTab_(n).getRange('H2').setValue('CARGA ' + n);
+  }
   const ev = evidenceTab_(n);
   ev.getRange('I4').setValue(num_(c.litros)).setNumberFormat('#,##0.000');
   ev.getRange('J4').setValue(num_(c.importe)).setNumberFormat('$#,##0.00');
@@ -877,5 +889,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v11 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v12 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.
