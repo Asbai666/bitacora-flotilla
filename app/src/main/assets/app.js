@@ -2759,6 +2759,13 @@ async function iaReview(kind, from, opts) {
   reviewing = true;
   const done = [], pend = [];
   try {
+    // 0) revisión y cuadre en la hoja misma (servicio v14): lo editado a mano también se cuadra
+    const sv = await rawCall("review", { apply: true });
+    if (sv.ok) {
+      (sv.fixes || []).forEach(x => { done.push(x); iaLog(x, ""); });
+      (sv.issues || []).filter(x => !/sin asunto|faltan .* km sin registrar/i.test(x)).forEach(x => pend.push(x));
+      if ((sv.fixes || []).length) await loadSheet();
+    }
     const yday = dloc(Date.now() - 864e5);
     const items = backlog().filter(o => o.date >= from && o.date <= yday);
     for (const o of items) {

@@ -14,6 +14,10 @@ Sheet.prototype = {
       setValue(x) { ensure(); sh.d[a - 1][b - 1] = x; return this; },
       setFormula(f) { ensure(); sh.d[a - 1][b - 1] = f; return this; },
       clearContent() { ensure(); for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) sh.d[a - 1 + i][b - 1 + j] = ''; return this; },
+      getFormulas() { ensure(); return Array.from({ length: nr }, (_, i) => sh.d[a - 1 + i].slice(b - 1, b - 1 + nc).map(x => typeof x === 'string' && x[0] === '=' ? x : '')); },
+      getFormula() { const x = sh.d[a - 1][b - 1]; return typeof x === 'string' && x[0] === '=' ? x : ''; },
+      getValue() { ensure(); return sh.d[a - 1][b - 1]; },
+      setFontColor() { return this; }, setFontWeight() { return this; },
       copyTo() {}, merge() {}, setNumberFormat() { return this; }, setNumberFormats() { return this; }
     };
   },
@@ -32,13 +36,14 @@ function load(rows, extra) {
     SpreadsheetApp: { CopyPasteType: { PASTE_FORMAT: 1 }, flush() {}, getActiveSpreadsheet() { return ss; }, openById() { return ss; } },
     Utilities: { formatDate: (dt, tz, f) => { const p = n => ('0' + n).slice(-2); return f === 'yyyy-MM' ? dt.getFullYear() + '-' + p(dt.getMonth() + 1) : dt.getFullYear() + '-' + p(dt.getMonth() + 1) + '-' + p(dt.getDate()); } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() {} }) },
+    Session: { getScriptTimeZone: () => 'America/Mexico_City' },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     ContentService: { createTextOutput: t => ({ setMimeType() { return t; } }), MimeType: { JSON: 1 } }
   };
   Object.assign(ctx, extra || {});
   const ss = { getSheetByName: () => sh, getSpreadsheetTimeZone: () => 'America/Mexico_City', getId: () => 'x' };
   const code = fs.readFileSync(process.argv[2], 'utf8');
-  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION };');
+  const fn = new Function(...Object.keys(ctx), code + '\nreturn { saveDay_, saveMany_, read_, sh_, lastRow_, totalsRow_, CONFIG, isoAny_, selfUpdate_, SERVICE_VERSION, cuadrar_ };');
   const api = fn(...Object.values(ctx));
   return { sh, api };
 }

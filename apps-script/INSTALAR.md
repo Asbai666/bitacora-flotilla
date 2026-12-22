@@ -93,3 +93,10 @@ Una sola vez: API de Apps Script activada (script.google.com/home/usersettings),
 crear una Nueva versión. Después, la app del coordinador pide `selfUpdate` una vez al día: el servicio descarga
 `apps-script/Code.gs` de la rama main de este repositorio, lo sube al proyecto, crea una versión y mueve a ella la
 implementación /exec. Si la versión publicada es la misma, no toca nada.
+
+## Versión 14 (app 5.6): revisión y cuadre desde la hoja
+
+- Menú **Bitácora Flotilla** en la hoja: *Revisar y cuadrar* o *Solo revisar*. El informe queda en la pestaña "Revisión".
+- Al editar la hoja se marcan en rojo km inicial, km final o asunto que no cuadran (no cambia valores).
+- Acción `review` para la revisión diaria de la app. Reglas: el km final es la lectura real; cada tramo del mismo
+  día empieza donde terminó el anterior (km y lugar); fechas en orden; fórmula de km recorrido; domicilio uniforme.

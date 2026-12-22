@@ -58,6 +58,7 @@ function doPost(e) {
       case 'saveDay': return json_(saveDay_(req));
       case 'state':  return json_(state_(req));
       case 'selfUpdate': return json_(selfUpdate_(req));
+      case 'review': return json_(Object.assign({ ok: true }, cuadrar_(sh_(), { apply: req.apply !== false, tz: ss_().getSpreadsheetTimeZone() })));
       case 'save':   return json_(save_(req));
       case 'rest':   return json_(rest_(req));
       case 'delete': return json_(del_(req));
@@ -613,6 +614,125 @@ function xlsx_(req) {
 
 // Ejecuta esta función una vez desde el editor (botón ▶ Ejecutar) para dar los permisos
 // (exportar a Excel y crear/compartir las bitácoras de los usuarios). También deja lista la plantilla.
+// ---------- revisión y cuadre desde la hoja (v14) ----------
+// Sirve para lo que se edita directamente en la hoja. Reglas:
+//  · el km del odómetro al llegar (KM FINAL) es la lectura real; cada tramo empieza donde terminó el anterior
+//    del mismo día, en km y en lugar. Entre días distintos solo se corrige si el km retrocede; si el odómetro
+//    avanzó sin registro, se avisa (esos km se capturan como recorrido en la app).
+//  · las fechas van en orden (si mover filas no cambia el orden de las cargas de combustible).
+//  · KM RECORRIDO siempre es la fórmula; el domicilio se escribe igual siempre, con sus coordenadas.
+//  · se avisa: km negativos, asuntos vacíos, km en descanso u oficina, "ajuste de odómetro".
+// Se usa desde el menú "Bitácora Flotilla" de la hoja, al editar (solo marca en rojo) y desde la revisión de la app.
+function isoTz_(v, tz) {
+  if (v instanceof Date && !isNaN(v)) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : '';
+}
+const HOME_RE = /^domicilio( particular)?\b|arrayanes\s*11/i;
+function cuadrar_(sh, opts) {
+  opts = opts || {}; const tz = opts.tz || Session.getScriptTimeZone();
+  const F = CONFIG.FIRST_ROW, last = lastRow_(sh), n = last - F + 1;
+  if (n < 1) return { fixes: [], issues: [] };
+  let v = sh.getRange(F, 1, n, 15).getValues();
+  const fixes = [], issues = [], set = (i, c, val, why) => { if (v[i][c] === val) return; v[i][c] = val; if (opts.apply) sh.getRange(F + i, c + 1).setValue(val); if (why) fixes.push('Fila ' + (F + i) + ': ' + why); };
+  const fd = i => isoTz_(v[i][5], tz);
+  // 1) orden por fecha
+  const idx = v.map((r, i) => i).filter(i => rowFilled_(v[i]));
+  const sorted = idx.slice().sort((a, b) => (fd(a) || '9') < (fd(b) || '9') ? -1 : (fd(a) || '9') > (fd(b) || '9') ? 1 : a - b);
+  if (sorted.some((x, k) => x !== idx[k])) {
+    const cargas = l => l.filter(i => num_(v[i][2]) !== '' && num_(v[i][2]) > 0).join(',');
+    if (cargas(sorted) === cargas(idx) && opts.apply) {
+      const rows = sorted.map(i => v[i].slice());
+      idx.forEach((pos, k) => { rows[k][8] = ''; sh.getRange(F + pos, 1, 1, 8).setValues([rows[k].slice(0, 8)]); sh.getRange(F + pos, 10).setValue(rows[k][9]); sh.getRange(F + pos, 12, 1, 4).setValues([rows[k].slice(11, 15)]); });
+      fixes.push('Filas ordenadas por fecha');
+      v = sh.getRange(F, 1, n, 15).getValues();
+    } else issues.push('Hay fechas fuera de orden' + (opts.apply ? ' (no se movieron para no cambiar el orden de las cargas)' : ''));
+  }
+  // 2) fórmula de KM RECORRIDO y formato de fechas
+  const fr = sh.getRange(F, 9, n, 1).getFormulas();
+  v.forEach((r, i) => { if (rowFilled_(r) && !fr[i][0] && opts.apply) { sh.getRange(F + i, 9).setFormula('=IF(OR(G' + (F + i) + '="",H' + (F + i) + '=""),"",H' + (F + i) + '-G' + (F + i) + ')'); fixes.push('Fila ' + (F + i) + ': fórmula de km recorrido'); } });
+  // 3) domicilio escrito siempre igual, con coordenadas
+  let homeTxt = '', homeC = '';
+  v.forEach(r => { [[11, 12], [13, 14]].forEach(([t, c]) => { if (!homeTxt && /^Domicilio particular · /.test(r[t]) && r[c]) { homeTxt = r[t]; homeC = r[c]; } }); });
+  if (homeTxt) v.forEach((r, i) => { if (!rowFilled_(r) || /DESCANSO/i.test(r[9])) return; [[11, 12], [13, 14]].forEach(([t, c]) => {
+    if (HOME_RE.test(String(r[t] || '').trim()) && (r[t] !== homeTxt || !r[c])) { set(i, t, homeTxt); set(i, c, homeC, 'domicilio con su nombre y coordenadas'); }
+  }); });
+  // 4) cadena de km y de lugares
+  let p = -1;
+  v.forEach((r, i) => {
+    if (!rowFilled_(r) || /DESCANSO/i.test(r[9]) && num_(r[6]) === '') return;
+    const ki = num_(r[6]), kf = num_(r[7]);
+    if (p >= 0) {
+      const pf = num_(v[p][7]), same = fd(p) && fd(p) === fd(i);
+      if (pf !== '' && ki !== '' && ki !== pf) {
+        if ((same || ki < pf) && (kf === '' || kf >= pf)) set(i, 6, pf, 'km inicial ' + ki + ' → ' + pf + ' (empieza donde terminó el tramo anterior)');
+        else if (ki > pf) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): faltan ' + (ki - pf) + ' km sin registrar desde la fila ' + (F + p));
+        else issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): el km retrocede (' + pf + ' → ' + ki + ')');
+      }
+      if (same && v[p][13] && r[11] !== v[p][13] && !/DESCANSO/i.test(r[9])) { set(i, 11, v[p][13]); set(i, 12, v[p][14], 'sale de donde llegó el tramo anterior (' + String(v[p][13]).slice(0, 40) + ')'); }
+    }
+    const ki2 = num_(v[i][6]);
+    if (ki2 !== '' && kf !== '' && kf < ki2) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): km final menor que el inicial');
+    if ((ki2 !== '' || kf !== '') && !String(r[9] || '').trim()) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): sin asunto');
+    if (/DESCANSO|APOYO EN OFICINA/i.test(r[9]) && ki2 !== '' && kf !== '' && kf !== ki2) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): ' + (kf - ki2) + ' km en descanso u oficina');
+    if (/AJUSTE/i.test(r[9])) issues.push('Fila ' + (F + i) + ' (' + fd(i) + '): dice "ajuste de odómetro"');
+    if (kf !== '' || ki2 !== '') p = i;
+  });
+  if (opts.apply) { fixTotals_(sh); SpreadsheetApp.flush(); }
+  return { fixes, issues };
+}
+// informe en la pestaña "Revisión" de la hoja
+function reportRevision_(ss, r, titulo) {
+  let t = ss.getSheetByName('Revisión'); if (!t) t = ss.insertSheet('Revisión');
+  t.clear();
+  const rows = [[titulo + ' · ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm')], [''], ['Cuadres hechos (' + r.fixes.length + ')']]
+    .concat(r.fixes.length ? r.fixes.map(x => ['· ' + x]) : [['· Ninguno: todo estaba en orden']])
+    .concat([[''], ['Pendientes para revisar (' + r.issues.length + ')']]).concat(r.issues.length ? r.issues.map(x => ['· ' + x]) : [['· Ninguno']]);
+  t.getRange(1, 1, rows.length, 1).setValues(rows);
+  t.getRange(1, 1).setFontWeight('bold').setFontSize(13); t.setColumnWidth(1, 760);
+}
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Bitácora Flotilla')
+    .addItem('Revisar y cuadrar la bitácora', 'menuCuadrar')
+    .addItem('Solo revisar (sin cambiar nada)', 'menuRevisar')
+    .addToUi();
+}
+function menuCuadrar() { menuRun_(true); }
+function menuRevisar() { menuRun_(false); }
+function menuRun_(apply) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(CONFIG.TAB);
+  const r = cuadrar_(sh, { apply, tz: ss.getSpreadsheetTimeZone() });
+  markRows_(sh, CONFIG.FIRST_ROW, lastRow_(sh), ss.getSpreadsheetTimeZone());
+  reportRevision_(ss, r, apply ? 'Revisión y cuadre' : 'Revisión (sin cambios)');
+  SpreadsheetApp.getUi().alert((apply ? 'Cuadres hechos: ' + r.fixes.length + '\n' : '') + 'Pendientes: ' + r.issues.length + '\n\nEl detalle está en la pestaña "Revisión".');
+}
+// al editar la hoja: solo marca en rojo lo que no cuadra en las filas tocadas (no cambia valores)
+function markRows_(sh, a, b, tz) {
+  const F = CONFIG.FIRST_ROW, last = lastRow_(sh);
+  a = Math.max(F, a); b = Math.min(last, b); if (b < a) return;
+  const from = Math.max(F, a - 1), v = sh.getRange(from, 1, b - from + 1, 15).getValues();
+  for (let i = a - from; i < v.length; i++) {
+    const r = v[i], pr = i > 0 ? v[i - 1] : null, ki = num_(r[6]), kf = num_(r[7]);
+    const badIni = pr && num_(pr[7]) !== '' && ki !== '' && ki !== num_(pr[7]) && isoTz_(pr[5], tz) === isoTz_(r[5], tz);
+    const badFin = ki !== '' && kf !== '' && (kf < ki || (/DESCANSO|APOYO EN OFICINA/i.test(r[9]) && kf !== ki));
+    const badAsu = (ki !== '' || kf !== '') && !String(r[9] || '').trim() || /AJUSTE/i.test(r[9]);
+    const row = from + i;
+    sh.getRange(row, 7).setFontColor(badIni ? '#d93025' : null).setFontWeight(badIni ? 'bold' : null);
+    sh.getRange(row, 8).setFontColor(badFin ? '#d93025' : null).setFontWeight(badFin ? 'bold' : null);
+    sh.getRange(row, 10).setFontColor(badAsu ? '#d93025' : null).setFontWeight(badAsu ? 'bold' : null);
+  }
+}
+function onEdit(e) {
+  try {
+    const sh = e.range.getSheet(); if (sh.getName() !== CONFIG.TAB) return;
+    const a = e.range.getRow(), b = e.range.getLastRow(); if (b < CONFIG.FIRST_ROW || b - a > 60) return;
+    if (e.range.getColumn() <= 9 && e.range.getLastColumn() >= 9) {   // si se escribió encima de KM RECORRIDO, vuelve la fórmula
+      for (let r = Math.max(a, CONFIG.FIRST_ROW); r <= b; r++) if (!sh.getRange(r, 9).getFormula() && String(sh.getRange(r, 2).getValue()).toUpperCase() !== 'TOTAL') sh.getRange(r, 9).setFormula('=IF(OR(G' + r + '="",H' + r + '=""),"",H' + r + '-G' + r + ')');
+    }
+    markRows_(sh, a, b + 1, e.source.getSpreadsheetTimeZone());
+  } catch (x) { }
+}
+
 // ---------- autoactualización (v13) ----------
 // La app del coordinador pide actualizar cuando hay una versión nueva del servicio. El código se descarga del
 // repositorio de la app (siempre el mismo, nunca uno que mande la app), se sube a este proyecto, se crea una
@@ -620,7 +740,7 @@ function xlsx_(req) {
 // la app sigue usando la versión actual.
 // Una sola vez: API de Apps Script activada (script.google.com/home/usersettings), manifiesto appsscript.json con
 // los permisos script.projects y script.deployments, y ejecutar "autorizar".
-const SERVICE_VERSION = 13;
+const SERVICE_VERSION = 14;
 const UPDATE_SOURCE = 'https://raw.githubusercontent.com/Asbai666/bitacora-flotilla/main/apps-script/Code.gs';
 function api_(method, path, body) {
   const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/' + path, {
@@ -939,5 +1059,5 @@ function track_(req) {
   return { ok: true, links: out };
 }
 
-// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v13 =====================
+// ===================== FIN DEL CÓDIGO · Bitácora Flotilla v14 =====================
 // Si debajo de esta línea hay algo más, bórralo: es código viejo que quedó al pegar.
