@@ -145,11 +145,27 @@ function audit(rows) {
     if (prev && prev.kmFin !== "" && ini !== null && +prev.kmFin !== ini && !neg) {
       const pf = +prev.kmFin, d = ini - pf;
       if (d > 0) out.push({ x, kind: "warn", title: "Faltan " + fmt(d) + " km sin registrar", text: "La fila " + prev.r + " termina en " + fmt(pf) + " y esta empieza en " + fmt(ini) + ".", fixes: [
-        { label: "Agregar fila de ajuste", run: () => insertAdjust(x, pf, ini, prev) },
+        { label: "Capturar ese recorrido (" + fechaCorta(prev.fTras) + ")", run: () => openDayEditor(prev.fTras) },
         { label: "Empezar en " + fmt(pf), run: () => fixRow(x, { kmIni: String(pf), de: x.de || prev.a, deC: x.deC || prev.aC }) }] });
       else out.push({ x, kind: "bad", title: "El km retrocede " + fmt(-d) + " km", text: "La fila " + prev.r + " termina en " + fmt(pf) + " y esta empieza en " + fmt(ini) + ". Suele ser un día registrado dos veces o una lectura equivocada.", fixes:
         (fin === null || fin >= pf ? [{ label: "Empezar en " + fmt(pf), run: () => fixRow(x, { kmIni: String(pf) }) }] : []).concat([
         { label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }]) });
+    }
+    // filas de 0 km del domicilio al domicilio: sobran si ese día hubo recorrido; si es lo único del día, falta decir qué fue
+    if (isHomeText(x.de) && isHomeText(x.a) && num(x.kmIni) !== null && num(x.kmIni) === num(x.kmFin) && !isNoMoveRow(x) && !/AJUSTE/i.test(x.asunto || "")) {
+      const mismoDia = rows.filter(y => y.fTras === x.fTras && y !== x);
+      if (mismoDia.some(y => num(y.kmFin) !== null && num(y.kmIni) !== null && num(y.kmFin) > num(y.kmIni)))
+        out.push({ x, kind: "warn", title: "Fila sin recorrido", text: fechaCorta(x.fTras) + ": va del domicilio al domicilio con 0 km y ese día sí hubo recorrido.", fixes: [{ label: "Quitar la fila", danger: true, run: () => removeRow(x) }] });
+      else if (!mismoDia.length)
+        out.push({ x, kind: "warn", title: "Día sin vehículo sin tipo", text: fechaCorta(x.fTras) + ": 0 km y dice “" + (x.asunto || "sin asunto") + "”. ¿Fue descanso o apoyo en oficina?", fixes: [
+          { label: "Apoyo en oficina", cls: "primary", run: () => fixRow(x, { asunto: "Apoyo en oficina" }) },
+          { label: "Descanso", run: () => fixRow(x, { asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }) }] });
+    }
+    // la bitácora no debe decir "ajuste de odómetro": 0 km se quita; con km se describe el recorrido real
+    if (/AJUSTE/i.test(x.asunto || "")) {
+      const d = num(x.kmFin) !== null && num(x.kmIni) !== null ? num(x.kmFin) - num(x.kmIni) : 0;
+      out.push({ x, kind: "bad", title: "Fila de ajuste de odómetro", text: fechaCorta(x.fTras) + ": la bitácora no debe decir “ajuste de odómetro”" + (d ? ". Tiene " + fmt(d) + " km: escribe a dónde fue ese recorrido." : " y esta fila no tiene km."),
+        fixes: d ? [{ label: "Escribir el recorrido", cls: "primary", run: () => editRow(x) }] : [{ label: "Quitar la fila", danger: true, run: () => removeRow(x) }] });
     }
     if (isHomeText(x.de) && isHomeText(x.a) && prev && isHomeText(prev.a) && prev.fTras === x.fTras && !/DESCANSO/i.test(x.asunto))
       out.push({ x, kind: "warn", title: "Cierre repetido", text: "Va del domicilio al domicilio después de haber llegado.", fixes: [{ label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }] });

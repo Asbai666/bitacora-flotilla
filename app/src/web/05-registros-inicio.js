@@ -23,11 +23,8 @@ function renderGapNote(box, km) {
   box.hidden = false;
   if (g.diff > 0) {
     box.className = "note fuel";
-    box.appendChild(el("div", "", "El último registro termina en " + fmt(g.last) + " km: hay " + fmt(g.diff) + " km sin registrar."));
-    const l = el("label", "check"); const c = el("input"); c.type = "checkbox"; c.checked = !day.gapOff;
-    c.onchange = () => { day.gapOff = !c.checked; persist(); };
-    l.append(c, el("span", "", "Agregar un registro de ajuste (" + fmt(g.last) + " → " + fmt(g.ini) + " km) para que el cálculo cuadre."));
-    box.appendChild(l);
+    // la bitácora no lleva filas de "ajuste": esos km se capturan como recorrido en el día que corresponde
+    box.appendChild(el("div", "", "El último registro termina en " + fmt(g.last) + " km: hay " + fmt(g.diff) + " km sin registrar. Después agrégalos como recorrido en Pendientes (con la Cronología o a mano)."));
   } else {
     box.className = "note bad";
     box.appendChild(el("div", "", "Es menor que el último km registrado (" + fmt(g.last) + "). Revisa la lectura de la foto."));
@@ -48,7 +45,7 @@ async function beginDay(label) {
   if (day.prevKm === undefined) day.prevKm = lastKnownKm();
   const g = gapInfo(num(day.entry.kmIni), day.prevKm);
   let gapRow = null;
-  if (g && g.diff > 0 && !day.gapOff) gapRow = await saveGapRow(g);
+  // ya no se escriben filas de ajuste de odómetro; los km faltantes quedan en Pendientes para capturarlos
   day.kmStart = num(day.entry.kmIni);
   await saveRow([{ slot: "ini" }]);
   if (has(day.entry.kmIni)) A.setConfig(JSON.stringify({ lastKm: num(day.entry.kmIni) }));
@@ -111,15 +108,9 @@ async function confirmIni(km) {
   const first = day.done[0];
   if (!day.row && !first) { day.entry.kmIni = String(km); await beginDay(); }
   else if (!first) {
-    if (needGap && num(day.entry.kmIni) !== km) {
-      const adj = { fTras: day.entry.fTras, kmIni: String(prev), kmFin: String(km), asunto: ADJ, de: "Último registro", deC: "", a: day.entry.de, aC: day.entry.deC };
-      const r1 = await call("save", { row: day.row, entry: adj, photoSlots: [] }); if (!r1.ok) throw new Error(r1.error);
-      day.row = null;
-    }
     day.entry.kmIni = String(km); await saveRow([{ slot: "ini" }]);
     A.setConfig(JSON.stringify({ lastKm: km }));
   } else {
-    if (needGap && num(first.entry.kmIni) !== km) await saveGapRow({ last: prev, ini: km });
     const ne = Object.assign({}, first.entry, { kmIni: String(km), de: day.entry.de || first.entry.de, deC: day.entry.deC || first.entry.deC });
     const slots = slotsToSend([{ slot: "ini" }]);
     const r = await call("save", { row: first.row, entry: ne, photoSlots: slots }); if (!r.ok) throw new Error(r.error);

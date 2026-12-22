@@ -209,6 +209,25 @@ def t_cronologia(p):
     check("16 guardado entre el 15 y el 18", d16 == [(59412, 59433), (59433, 59437), (59437, 59460)] and [x["fTras"][8:] for x in sorted(rows_of(pg), key=lambda y: y["r"])] == ["15", "15", "16", "16", "16", "18"], d16)
     check("sin errores", not errs, errs); b.close()
 
+def t_sin_ajustes(p):
+    print("La bitácora no lleva filas de ajuste de odómetro")
+    Z = lambda d: "2026-12-%02d" % d
+    H = "Domicilio particular · Casa"
+    rows = [R(9, Z(15), 59290, 59412, "Auditorías a cuadrilla", H, "Zumpango"), R(10, Z(15), 59412, 59412, "Regreso a domicilio", "Zumpango", H),
+            R(11, Z(16), 59412, 59412, "Regreso a domicilio", H, H),
+            R(12, Z(18), 59412, 59412, "Regreso a domicilio", H, H), R(13, Z(18), 59412, 59450, "Auditorías a cuadrilla", H, "Zumpango"), R(14, Z(18), 59450, 59500, "Regreso a domicilio", "Zumpango", H),
+            R(15, Z(21), 59500, 59500, "AJUSTE DE ODÓMETRO · recorrido sin registro", H, H), R(16, Z(21), 59500, 59520, "Arranque de operaciones", H, "Zumpango")]
+    b, pg, errs = open_app(p, rows, {"tracking": False}, now=datetime.datetime(2026, 12, 22, 9, 0))
+    pg.click("#t-pen"); pg.wait_for_timeout(400)
+    aud = pg.locator("#audit").inner_text()
+    check("detecta la fila de ajuste, la fila sin recorrido y el día sin tipo", "ajuste de odómetro" in aud.lower() and "Fila sin recorrido" in aud and "sin vehículo sin tipo" in aud, aud[:400])
+    bt = pg.locator("#audit .issue").filter(has_text="ajuste de odómetro").locator("button").first; bt.click(); pg.wait_for_timeout(200); bt.click(); pg.wait_for_timeout(1200)
+    pg.locator("#audit .issue").filter(has_text="sin vehículo sin tipo").locator("button:has-text('Apoyo en oficina')").click(); pg.wait_for_timeout(1200)
+    bt = pg.locator("#audit .issue").filter(has_text="Fila sin recorrido").locator("button").first; bt.click(); pg.wait_for_timeout(200); bt.click(); pg.wait_for_timeout(1200)
+    got = [(x["fTras"][8:], x["kmIni"], x["kmFin"], x["asunto"][:16]) for x in sorted(rows_of(pg), key=lambda y: y["r"])]
+    check("sin ajustes ni filas vacías y el 16 como oficina", not any("AJUSTE" in g[3] for g in got) and ("16", 59412, 59412, "Apoyo en oficina") in got and len([g for g in got if g[0] == "18"]) == 2, got)
+    check("sin errores", not errs, errs); b.close()
+
 def t_sin_vehiculo(p):
     print("Descanso y apoyo en oficina: el vehículo no se mueve")
     Z = lambda d: "2026-12-%02d" % d
@@ -240,6 +259,7 @@ def t_sin_vehiculo(p):
     check("sin errores", not errs, errs); b.close()
 
 with sync_playwright() as p:
+    t_sin_ajustes(p)
     t_sin_vehiculo(p)
     t_cronologia(p)
     t_dias_atrasados(p); t_dias_atrasados(p, v10=True)

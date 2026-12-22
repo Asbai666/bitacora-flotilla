@@ -721,11 +721,8 @@ function renderGapNote(box, km) {
   box.hidden = false;
   if (g.diff > 0) {
     box.className = "note fuel";
-    box.appendChild(el("div", "", "El último registro termina en " + fmt(g.last) + " km: hay " + fmt(g.diff) + " km sin registrar."));
-    const l = el("label", "check"); const c = el("input"); c.type = "checkbox"; c.checked = !day.gapOff;
-    c.onchange = () => { day.gapOff = !c.checked; persist(); };
-    l.append(c, el("span", "", "Agregar un registro de ajuste (" + fmt(g.last) + " → " + fmt(g.ini) + " km) para que el cálculo cuadre."));
-    box.appendChild(l);
+    // la bitácora no lleva filas de "ajuste": esos km se capturan como recorrido en el día que corresponde
+    box.appendChild(el("div", "", "El último registro termina en " + fmt(g.last) + " km: hay " + fmt(g.diff) + " km sin registrar. Después agrégalos como recorrido en Pendientes (con la Cronología o a mano)."));
   } else {
     box.className = "note bad";
     box.appendChild(el("div", "", "Es menor que el último km registrado (" + fmt(g.last) + "). Revisa la lectura de la foto."));
@@ -746,7 +743,7 @@ async function beginDay(label) {
   if (day.prevKm === undefined) day.prevKm = lastKnownKm();
   const g = gapInfo(num(day.entry.kmIni), day.prevKm);
   let gapRow = null;
-  if (g && g.diff > 0 && !day.gapOff) gapRow = await saveGapRow(g);
+  // ya no se escriben filas de ajuste de odómetro; los km faltantes quedan en Pendientes para capturarlos
   day.kmStart = num(day.entry.kmIni);
   await saveRow([{ slot: "ini" }]);
   if (has(day.entry.kmIni)) A.setConfig(JSON.stringify({ lastKm: num(day.entry.kmIni) }));
@@ -809,15 +806,9 @@ async function confirmIni(km) {
   const first = day.done[0];
   if (!day.row && !first) { day.entry.kmIni = String(km); await beginDay(); }
   else if (!first) {
-    if (needGap && num(day.entry.kmIni) !== km) {
-      const adj = { fTras: day.entry.fTras, kmIni: String(prev), kmFin: String(km), asunto: ADJ, de: "Último registro", deC: "", a: day.entry.de, aC: day.entry.deC };
-      const r1 = await call("save", { row: day.row, entry: adj, photoSlots: [] }); if (!r1.ok) throw new Error(r1.error);
-      day.row = null;
-    }
     day.entry.kmIni = String(km); await saveRow([{ slot: "ini" }]);
     A.setConfig(JSON.stringify({ lastKm: km }));
   } else {
-    if (needGap && num(first.entry.kmIni) !== km) await saveGapRow({ last: prev, ini: km });
     const ne = Object.assign({}, first.entry, { kmIni: String(km), de: day.entry.de || first.entry.de, deC: day.entry.deC || first.entry.deC });
     const slots = slotsToSend([{ slot: "ini" }]);
     const r = await call("save", { row: first.row, entry: ne, photoSlots: slots }); if (!r.ok) throw new Error(r.error);
@@ -1807,11 +1798,27 @@ function audit(rows) {
     if (prev && prev.kmFin !== "" && ini !== null && +prev.kmFin !== ini && !neg) {
       const pf = +prev.kmFin, d = ini - pf;
       if (d > 0) out.push({ x, kind: "warn", title: "Faltan " + fmt(d) + " km sin registrar", text: "La fila " + prev.r + " termina en " + fmt(pf) + " y esta empieza en " + fmt(ini) + ".", fixes: [
-        { label: "Agregar fila de ajuste", run: () => insertAdjust(x, pf, ini, prev) },
+        { label: "Capturar ese recorrido (" + fechaCorta(prev.fTras) + ")", run: () => openDayEditor(prev.fTras) },
         { label: "Empezar en " + fmt(pf), run: () => fixRow(x, { kmIni: String(pf), de: x.de || prev.a, deC: x.deC || prev.aC }) }] });
       else out.push({ x, kind: "bad", title: "El km retrocede " + fmt(-d) + " km", text: "La fila " + prev.r + " termina en " + fmt(pf) + " y esta empieza en " + fmt(ini) + ". Suele ser un día registrado dos veces o una lectura equivocada.", fixes:
         (fin === null || fin >= pf ? [{ label: "Empezar en " + fmt(pf), run: () => fixRow(x, { kmIni: String(pf) }) }] : []).concat([
         { label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }]) });
+    }
+    // filas de 0 km del domicilio al domicilio: sobran si ese día hubo recorrido; si es lo único del día, falta decir qué fue
+    if (isHomeText(x.de) && isHomeText(x.a) && num(x.kmIni) !== null && num(x.kmIni) === num(x.kmFin) && !isNoMoveRow(x) && !/AJUSTE/i.test(x.asunto || "")) {
+      const mismoDia = rows.filter(y => y.fTras === x.fTras && y !== x);
+      if (mismoDia.some(y => num(y.kmFin) !== null && num(y.kmIni) !== null && num(y.kmFin) > num(y.kmIni)))
+        out.push({ x, kind: "warn", title: "Fila sin recorrido", text: fechaCorta(x.fTras) + ": va del domicilio al domicilio con 0 km y ese día sí hubo recorrido.", fixes: [{ label: "Quitar la fila", danger: true, run: () => removeRow(x) }] });
+      else if (!mismoDia.length)
+        out.push({ x, kind: "warn", title: "Día sin vehículo sin tipo", text: fechaCorta(x.fTras) + ": 0 km y dice “" + (x.asunto || "sin asunto") + "”. ¿Fue descanso o apoyo en oficina?", fixes: [
+          { label: "Apoyo en oficina", cls: "primary", run: () => fixRow(x, { asunto: "Apoyo en oficina" }) },
+          { label: "Descanso", run: () => fixRow(x, { asunto: "DÍA DE DESCANSO", de: "", deC: "", a: "", aC: "" }) }] });
+    }
+    // la bitácora no debe decir "ajuste de odómetro": 0 km se quita; con km se describe el recorrido real
+    if (/AJUSTE/i.test(x.asunto || "")) {
+      const d = num(x.kmFin) !== null && num(x.kmIni) !== null ? num(x.kmFin) - num(x.kmIni) : 0;
+      out.push({ x, kind: "bad", title: "Fila de ajuste de odómetro", text: fechaCorta(x.fTras) + ": la bitácora no debe decir “ajuste de odómetro”" + (d ? ". Tiene " + fmt(d) + " km: escribe a dónde fue ese recorrido." : " y esta fila no tiene km."),
+        fixes: d ? [{ label: "Escribir el recorrido", cls: "primary", run: () => editRow(x) }] : [{ label: "Quitar la fila", danger: true, run: () => removeRow(x) }] });
     }
     if (isHomeText(x.de) && isHomeText(x.a) && prev && isHomeText(prev.a) && prev.fTras === x.fTras && !/DESCANSO/i.test(x.asunto))
       out.push({ x, kind: "warn", title: "Cierre repetido", text: "Va del domicilio al domicilio después de haber llegado.", fixes: [{ label: "Quitar fila", danger: true, run: () => removeRow(x) }, { label: "Corregir a mano", run: () => editRow(x) }] });
